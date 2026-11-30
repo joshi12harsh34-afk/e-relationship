@@ -20,10 +20,8 @@ def _norm_key(value: str) -> str:
     return re.sub(r"[\s_\-]+", "", (value or "").strip()).casefold()
 
 
-def _expand_schema_with_subclasses(
-    schema: ExtractionSchema, ontology_dict: dict[str, Any]
-) -> ExtractionSchema:
-    """Expand each predicate's domain and range to include transitive rdfs:subClassOf descendants."""
+def _build_subclass_descendants(ontology_dict: dict[str, Any]):
+    """Return a function that computes transitive rdfs:subClassOf descendants."""
     uri_to_name: dict[str, str] = {}
     children: dict[str, set[str]] = {}
     for cls in ontology_dict.get("classes", []) or []:
@@ -52,6 +50,15 @@ def _expand_schema_with_subclasses(
                     stack.append(child)
         return seen
 
+    return descendants
+
+
+def _expand_schema_with_subclasses(
+    schema: ExtractionSchema, ontology_dict: dict[str, Any]
+) -> tuple[ExtractionSchema, Any]:
+    """Expand each predicate's domain and range to include transitive rdfs:subClassOf descendants."""
+    descendants = _build_subclass_descendants(ontology_dict)
+
     expanded_predicates: dict[str, Predicate] = {}
     for pred_name, pred in schema.predicates.items():
         exp_domain: set[str] = set()
@@ -66,26 +73,56 @@ def _expand_schema_with_subclasses(
             range=frozenset(exp_range) if pred.range else frozenset(),
         )
 
-    return ExtractionSchema(concepts=schema.concepts, predicates=expanded_predicates)
+    return ExtractionSchema(concepts=schema.concepts, predicates=expanded_predicates), descendants
 
 
-def _extract_label_aliases(ontology_path: Path, schema: ExtractionSchema) -> tuple[dict[str, str], dict[str, str]]:
-    """Build normalized alias maps for entity classes and predicates from RDF/SKOS labels."""
+def _extract_ontology_metadata(
+    ontology_path: Path,
+    schema: ExtractionSchema,
+    descendants_fn: Any,
+) -> tuple[
+    dict[str, str],
+    dict[str, str],
+    dict[str, Predicate],
+    dict[str, str],
+    dict[str, str],
+    dict[str, tuple[list[str], list[str]]],
+]:
+    """Extract normalized aliases, datatype properties, definitions, and compact domain/range signatures."""
     class_aliases: dict[str, str] = {_norm_key(c): c for c in schema.concepts}
     pred_aliases: dict[str, str] = {_norm_key(p): p for p in schema.predicates}
+    datatype_properties: dict[str, Predicate] = {}
+    class_definitions: dict[str, str] = {}
+    predicate_definitions: dict[str, str] = {}
+    compact_signatures: dict[str, tuple[list[str], list[str]]] = {}
 
     rdf_graph = RDFGraph()
     rdf_graph.parse(str(ontology_path), format="turtle")
+
+    def _local_name(uri: Any) -> str:
+        text = str(uri)
+        return text.rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+
+    def _first_doc(uri: Any) -> str:
+        for doc_pred in (SKOS.definition, RDFS.comment):
+            for lit in rdf_graph.objects(uri, doc_pred):
+                val = str(lit).strip()
+                if val:
+                    return val
+        return ""
 
     for cls_uri in rdf_graph.subjects(RDF.type, OWL.Class):
         labels = [str(o) for o in rdf_graph.objects(cls_uri, RDFS.label)]
         canonical = next((lbl for lbl in labels if lbl in schema.concepts), None)
         if not canonical:
-            local = str(cls_uri).rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+            local = _local_name(cls_uri)
             if local in schema.concepts:
                 canonical = local
         if not canonical:
             continue
+        doc = _first_doc(cls_uri)
+        if doc:
+            class_definitions[canonical] = doc
         for pred in (RDFS.label, SKOS.prefLabel, SKOS.altLabel):
             for lit in rdf_graph.objects(cls_uri, pred):
                 key = _norm_key(str(lit))
@@ -95,20 +132,66 @@ def _extract_label_aliases(ontology_path: Path, schema: ExtractionSchema) -> tup
     for prop_type in (OWL.ObjectProperty, OWL.DatatypeProperty):
         for prop_uri in rdf_graph.subjects(RDF.type, prop_type):
             labels = [str(o) for o in rdf_graph.objects(prop_uri, RDFS.label)]
-            canonical = next((lbl for lbl in labels if lbl in schema.predicates), None)
-            if not canonical:
-                local = str(prop_uri).rsplit("#", 1)[-1].rsplit("/", 1)[-1]
-                if local in schema.predicates:
+            local = _local_name(prop_uri)
+            if prop_type == OWL.ObjectProperty:
+                canonical = next((lbl for lbl in labels if lbl in schema.predicates), None)
+                if not canonical and local in schema.predicates:
                     canonical = local
+            else:
+                canonical = labels[0] if labels else local
+                if canonical:
+                    raw_domains = [
+                        _local_name(d)
+                        for d in rdf_graph.objects(prop_uri, RDFS.domain)
+                        if _local_name(d) != "Thing"
+                    ]
+                    raw_ranges = [_local_name(r) for r in rdf_graph.objects(prop_uri, RDFS.range)]
+                    exp_domain: set[str] = set()
+                    for d in raw_domains:
+                        exp_domain.update(descendants_fn(d) & schema.concepts)
+                    datatype_properties[canonical] = Predicate(
+                        name=canonical,
+                        domain=frozenset(exp_domain) if raw_domains else frozenset(),
+                        range=frozenset(raw_ranges),
+                    )
+                    pred_aliases.setdefault(_norm_key(canonical), canonical)
             if not canonical:
                 continue
+
+            doc = _first_doc(prop_uri)
+            if doc:
+                predicate_definitions[canonical] = doc
+
+            raw_dom_names = sorted(
+                {
+                    _local_name(d)
+                    for d in rdf_graph.objects(prop_uri, RDFS.domain)
+                    if _local_name(d) and _local_name(d) != "Thing"
+                }
+            )
+            raw_rng_names = sorted(
+                {
+                    _local_name(r)
+                    for r in rdf_graph.objects(prop_uri, RDFS.range)
+                    if _local_name(r) and _local_name(r) != "Thing"
+                }
+            )
+            compact_signatures[canonical] = (raw_dom_names, raw_rng_names)
+
             for pred in (RDFS.label, SKOS.prefLabel, SKOS.altLabel):
                 for lit in rdf_graph.objects(prop_uri, pred):
                     key = _norm_key(str(lit))
                     if key and key not in pred_aliases:
                         pred_aliases[key] = canonical
 
-    return class_aliases, pred_aliases
+    return (
+        class_aliases,
+        pred_aliases,
+        datatype_properties,
+        class_definitions,
+        predicate_definitions,
+        compact_signatures,
+    )
 
 
 @dataclass
@@ -126,6 +209,10 @@ class LoadedOntology:
     quality_report: Any
     class_aliases: dict[str, str] = field(default_factory=dict)
     predicate_aliases: dict[str, str] = field(default_factory=dict)
+    datatype_properties: dict[str, Predicate] = field(default_factory=dict)
+    class_definitions: dict[str, str] = field(default_factory=dict)
+    predicate_definitions: dict[str, str] = field(default_factory=dict)
+    compact_signatures: dict[str, tuple[list[str], list[str]]] = field(default_factory=dict)
 
     @property
     def entity_types(self) -> list[str]:
@@ -134,6 +221,14 @@ class LoadedOntology:
     @property
     def relation_types(self) -> list[str]:
         return sorted(self.schema.predicates.keys())
+
+    @property
+    def datatype_property_types(self) -> list[str]:
+        return sorted(self.datatype_properties.keys())
+
+    @property
+    def all_predicate_types(self) -> list[str]:
+        return sorted(set(self.schema.predicates.keys()) | set(self.datatype_properties.keys()))
 
     def normalize_entity_label(self, label: str) -> str:
         """Map an extracted entity label (e.g., altLabel or spaced name) to its canonical schema concept."""
@@ -147,7 +242,7 @@ class LoadedOntology:
         """Map an extracted predicate (e.g., prefLabel or spacing variant) to its canonical schema predicate."""
         if not predicate:
             return predicate
-        if predicate in self.schema.predicates:
+        if predicate in self.schema.predicates or predicate in self.datatype_properties:
             return predicate
         return self.predicate_aliases.get(_norm_key(predicate), predicate)
 
@@ -157,6 +252,7 @@ class LoadedOntology:
             "version": self.version,
             "class_count": len(self.entity_types),
             "predicate_count": len(self.relation_types),
+            "datatype_property_count": len(self.datatype_properties),
             "valid": bool(getattr(self.validation_report, "valid", True)),
             "completeness_score": float(
                 getattr(self.evaluation_report, "completeness_score", 0.0) or 0.0
@@ -200,8 +296,15 @@ def load_domain_ontology(
         ont_engine.version_manager.create_version(version, ontology_dict)
 
     raw_schema = ExtractionSchema.from_owl(str(ontology_path))
-    schema = _expand_schema_with_subclasses(raw_schema, ontology_dict)
-    class_aliases, predicate_aliases = _extract_label_aliases(ontology_path, schema)
+    schema, descendants = _expand_schema_with_subclasses(raw_schema, ontology_dict)
+    (
+        class_aliases,
+        predicate_aliases,
+        datatype_properties,
+        class_definitions,
+        predicate_definitions,
+        compact_signatures,
+    ) = _extract_ontology_metadata(ontology_path, schema, descendants)
 
     return LoadedOntology(
         path=ontology_path,
@@ -215,4 +318,8 @@ def load_domain_ontology(
         quality_report=quality_report,
         class_aliases=class_aliases,
         predicate_aliases=predicate_aliases,
+        datatype_properties=datatype_properties,
+        class_definitions=class_definitions,
+        predicate_definitions=predicate_definitions,
+        compact_signatures=compact_signatures,
     )

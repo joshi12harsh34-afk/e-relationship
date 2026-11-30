@@ -76,7 +76,7 @@
     rdfs:label "LegalInstrument" ;
     rdfs:comment "A formally identifiable legal rule, agreement, contract, or rights instrument." ;
     skos:prefLabel "Legal Instrument"@en ;
-    skos:altLabel "Contract"@en, "Agreement"@en ;
+    skos:altLabel "Agreement"@en, "Regulation"@en, "Statutory Rule"@en ;
     skos:definition "A formally identifiable legal rule, binding agreement, contract, warranty, or rights instrument."@en .
 
 :ProcurementArtifact a owl:Class ;
@@ -313,20 +313,23 @@
 :hasEquipment a owl:ObjectProperty ;
     rdfs:label "hasEquipment" ;
     skos:prefLabel "has equipment"@en ;
-    skos:definition "Links a system or package to an equipment asset belonging to it."@en ;
-    rdfs:domain :System ;
+    skos:altLabel "includesEquipment"@en, "containsEquipment"@en ;
+    skos:definition "Links a system, facility, or package to an equipment asset belonging to it."@en ;
+    rdfs:domain :System, :Facility ;
     rdfs:range :Equipment .
 
 :hasComponent a owl:ObjectProperty ;
     rdfs:label "hasComponent" ;
     skos:prefLabel "has component"@en ;
-    skos:definition "Links an equipment asset to a constituent physical component, valve, or instrument."@en ;
-    rdfs:domain :Equipment ;
-    rdfs:range :Component .
+    skos:altLabel "includesComponent"@en, "containsComponent"@en, "hasPart"@en ;
+    skos:definition "Links an equipment asset, system, or piping line to a constituent physical component, sub-equipment, valve, or instrument."@en ;
+    rdfs:domain :Equipment, :System, :PipingLine ;
+    rdfs:range :Component, :Equipment .
 
 :hasDocument a owl:ObjectProperty ;
     rdfs:label "hasDocument" ;
     skos:prefLabel "has document"@en ;
+    skos:altLabel "includesDocument"@en, "attachedWith"@en ;
     skos:definition "Links an entity, procurement artifact, organization, system, or document to an associated technical or commercial document."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range :Document .
@@ -334,6 +337,7 @@
 :documentContains a owl:ObjectProperty ;
     rdfs:label "documentContains" ;
     skos:prefLabel "document contains"@en ;
+    skos:altLabel "containsDocument"@en, "includesAnnexure"@en, "hasAttachment"@en ;
     skos:definition "Links a document to a child document, annexure, or section contained within it."@en ;
     rdfs:domain :Document ;
     rdfs:range :Document .
@@ -348,28 +352,32 @@
 :requiresActivity a owl:ObjectProperty ;
     rdfs:label "requiresActivity" ;
     skos:prefLabel "requires activity"@en ;
-    skos:definition "Links a document to an inspection, testing, or engineering activity it mandates."@en ;
-    rdfs:domain :Document ;
+    skos:altLabel "hasActivity"@en, "mandatesActivity"@en, "requiresTest"@en, "requiresInspection"@en ;
+    skos:definition "Links a document, system, equipment, procurement artifact, or organization to an inspection, testing, or engineering activity it mandates."@en ;
+    rdfs:domain :Document, :System, :Equipment, :ProcurementArtifact, :Organization ;
     rdfs:range :Activity .
 
 :requiresDeliverable a owl:ObjectProperty ;
     rdfs:label "requiresDeliverable" ;
     skos:prefLabel "requires deliverable"@en ;
-    skos:definition "Links a system or package to a document deliverable required for it."@en ;
-    rdfs:domain :System ;
+    skos:altLabel "requiresDocument"@en ;
+    skos:definition "Links a system, project, or procurement artifact to a document deliverable required for it."@en ;
+    rdfs:domain :System, :Project, :ProcurementArtifact ;
     rdfs:range :Document .
 
 :hasRequirement a owl:ObjectProperty ;
     rdfs:label "hasRequirement" ;
     skos:prefLabel "has requirement"@en ;
-    skos:definition "Links a document to a specific requirement or acceptance criterion it states."@en ;
-    rdfs:domain :Document ;
+    skos:altLabel "specifiesRequirement"@en, "mandates"@en ;
+    skos:definition "Links a document, system, equipment, project, or procurement artifact to a specific requirement or acceptance criterion."@en ;
+    rdfs:domain :Document, :System, :Equipment, :Project, :ProcurementArtifact ;
     rdfs:range :Requirement .
 
 :issuedBy a owl:ObjectProperty ;
     rdfs:label "issuedBy" ;
     skos:prefLabel "issued by"@en ;
-    skos:definition "Links a procurement artifact or document to the organization that issued it."@en ;
+    skos:altLabel "publishedBy"@en ;
+    skos:definition "Links a procurement artifact, standard, or document to the organization that issued it."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range :Organization .
 
@@ -390,13 +398,15 @@
 :specifies a owl:ObjectProperty ;
     rdfs:label "specifies" ;
     skos:prefLabel "specifies"@en ;
-    skos:definition "Links a document to an entity whose technical or commercial parameters it specifies."@en ;
-    rdfs:domain :Document ;
+    skos:altLabel "defines"@en, "prescribes"@en ;
+    skos:definition "Links a document or standard to an entity whose technical or commercial parameters it specifies."@en ;
+    rdfs:domain :Document, :Standard ;
     rdfs:range owl:Thing .
 
 :describes a owl:ObjectProperty ;
     rdfs:label "describes" ;
     skos:prefLabel "describes"@en ;
+    skos:altLabel "covers"@en, "outlines"@en ;
     skos:definition "Links a document to an entity, system, or concept that it describes."@en ;
     rdfs:domain :Document ;
     rdfs:range owl:Thing .
@@ -404,6 +414,7 @@
 :lists a owl:ObjectProperty ;
     rdfs:label "lists" ;
     skos:prefLabel "lists"@en ;
+    skos:altLabel "enumerates"@en ;
     skos:definition "Links a document to an item enumerated within a list, bill of materials, or schedule."@en ;
     rdfs:domain :Document ;
     rdfs:range owl:Thing .
@@ -418,13 +429,15 @@
 :references a owl:ObjectProperty ;
     rdfs:label "references" ;
     skos:prefLabel "references"@en ;
-    skos:definition "Links a document to another document, standard, or entity that it cites."@en ;
-    rdfs:domain :Document ;
+    skos:altLabel "refer"@en, "refersTo"@en, "cites"@en ;
+    skos:definition "Links a document, requirement, or entity to another document, standard, or entity that it cites."@en ;
+    rdfs:domain owl:Thing ;
     rdfs:range owl:Thing .
 
 :appliesTo a owl:ObjectProperty ;
     rdfs:label "appliesTo" ;
     skos:prefLabel "applies to"@en ;
+    skos:altLabel "governs"@en, "applicableTo"@en ;
     skos:definition "Links a rule, requirement, standard, or condition to the entity it governs."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range owl:Thing .
@@ -432,8 +445,8 @@
 :hasConnectionPoint a owl:ObjectProperty ;
     rdfs:label "hasConnectionPoint" ;
     skos:prefLabel "has connection point"@en ;
-    skos:definition "Links an equipment asset to a physical nozzle, flange, or tie-in point on it."@en ;
-    rdfs:domain :Equipment ;
+    skos:definition "Links an equipment asset, system, or piping line to a physical nozzle, flange, or tie-in point on it."@en ;
+    rdfs:domain :Equipment, :System, :PipingLine ;
     rdfs:range :ConnectionPoint .
 
 :associatedWith a owl:ObjectProperty ;
@@ -454,20 +467,23 @@
 :handles a owl:ObjectProperty ;
     rdfs:label "handles" ;
     skos:prefLabel "handles"@en ;
-    skos:definition "Links a system to a material or process medium it processes or transports."@en ;
-    rdfs:domain :System ;
-    rdfs:range :Material .
+    skos:altLabel "conveys"@en, "transports"@en, "processes"@en ;
+    skos:definition "Links a system, equipment, or piping line to a material, process stream, or product it processes or transports."@en ;
+    rdfs:domain :System, :Equipment, :PipingLine ;
+    rdfs:range :Material, :ProcessStream, :Product .
 
 :installedAt a owl:ObjectProperty ;
     rdfs:label "installedAt" ;
     skos:prefLabel "installed at"@en ;
-    skos:definition "Links an equipment asset to the physical facility or site where it is installed."@en ;
-    rdfs:domain :Equipment ;
+    skos:altLabel "locatedAt"@en ;
+    skos:definition "Links an equipment asset, system, or component to the physical facility or site where it is installed."@en ;
+    rdfs:domain :Equipment, :System, :Component ;
     rdfs:range :Facility .
 
 :connectedTo a owl:ObjectProperty ;
     rdfs:label "connectedTo" ;
     skos:prefLabel "connected to"@en ;
+    skos:altLabel "interfacesWith"@en ;
     skos:definition "Links two physical or logical entities that are mechanically, hydraulically, or electrically connected."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range owl:Thing .
@@ -475,6 +491,7 @@
 :partOf a owl:ObjectProperty ;
     rdfs:label "partOf" ;
     skos:prefLabel "part of"@en ;
+    skos:altLabel "belongsTo"@en, "includedIn"@en ;
     skos:definition "Links a constituent entity to the larger whole or assembly of which it is a part."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range owl:Thing .
@@ -482,23 +499,33 @@
 :locatedIn a owl:ObjectProperty ;
     rdfs:label "locatedIn" ;
     skos:prefLabel "located in"@en ;
-    skos:definition "Links a facility to the geographic location where it is situated."@en ;
-    rdfs:domain :Facility ;
+    skos:definition "Links a facility or organization to the geographic location where it is situated."@en ;
+    rdfs:domain :Facility, :Organization ;
     rdfs:range :GeographicLocation .
 
 :suppliedBy a owl:ObjectProperty ;
     rdfs:label "suppliedBy" ;
     skos:prefLabel "supplied by"@en ;
+    skos:altLabel "providedBy"@en, "manufacturedBy"@en ;
     skos:definition "Links an asset, system, or material to the organization supplying it."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range :Organization .
 
+:supplies a owl:ObjectProperty ;
+    rdfs:label "supplies" ;
+    skos:prefLabel "supplies"@en ;
+    skos:altLabel "provides"@en, "furnishes"@en ;
+    skos:definition "Links an organization or vendor to an asset, system, document, or service it supplies."@en ;
+    rdfs:domain :Organization ;
+    rdfs:range owl:Thing .
+
 :preparedBy a owl:ObjectProperty ;
     rdfs:label "preparedBy" ;
     skos:prefLabel "prepared by"@en ;
-    skos:definition "Links a document to the organization that authored or prepared it."@en ;
+    skos:altLabel "authoredBy"@en, "createdBy"@en ;
+    skos:definition "Links a document to the organization or person that authored or prepared it."@en ;
     rdfs:domain :Document ;
-    rdfs:range :Organization .
+    rdfs:range :Organization, :Person .
 
 :appointedBy a owl:ObjectProperty ;
     rdfs:label "appointedBy" ;
@@ -510,9 +537,87 @@
 :feeds a owl:ObjectProperty ;
     rdfs:label "feeds" ;
     skos:prefLabel "feeds"@en ;
+    skos:altLabel "dischargesTo"@en ;
     skos:definition "Links an upstream entity or stream to a downstream entity that receives flow or material from it."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range owl:Thing .
+
+:compliesWith a owl:ObjectProperty ;
+    rdfs:label "compliesWith" ;
+    skos:prefLabel "complies with"@en ;
+    skos:altLabel "conformsTo"@en, "follows"@en, "meets"@en ;
+    skos:definition "Links an entity, organization, system, or equipment to a standard, legal instrument, or requirement it must comply with."@en ;
+    rdfs:domain owl:Thing ;
+    rdfs:range :Standard, :LegalInstrument, :Requirement .
+
+:performsActivity a owl:ObjectProperty ;
+    rdfs:label "performsActivity" ;
+    skos:prefLabel "performs activity"@en ;
+    skos:altLabel "executes"@en, "conducts"@en, "responsibleFor"@en ;
+    skos:definition "Links an organization, role, or person to an activity, test, or service they execute or are responsible for."@en ;
+    rdfs:domain :Organization, :Role, :Person ;
+    rdfs:range :Activity .
+
+:reviews a owl:ObjectProperty ;
+    rdfs:label "reviews" ;
+    skos:prefLabel "reviews"@en ;
+    skos:altLabel "approves"@en, "verifies"@en, "confirms"@en ;
+    skos:definition "Links an organization, role, or person to a document, deliverable, or activity they review, verify, or approve."@en ;
+    rdfs:domain :Organization, :Role, :Person ;
+    rdfs:range :Document, :Activity, :Requirement .
+
+:submits a owl:ObjectProperty ;
+    rdfs:label "submits" ;
+    skos:prefLabel "submits"@en ;
+    skos:altLabel "delivers"@en ;
+    skos:definition "Links an organization or bidder to a document or bid submission they submit."@en ;
+    rdfs:domain :Organization ;
+    rdfs:range :Document, :ProcurementArtifact .
+
+:usesMaterial a owl:ObjectProperty ;
+    rdfs:label "usesMaterial" ;
+    skos:prefLabel "uses material"@en ;
+    skos:altLabel "madeOf"@en, "constructedOf"@en ;
+    skos:definition "Links an equipment asset, component, or piping line to a material of construction or consumable substance it uses."@en ;
+    rdfs:domain :Equipment, :Component, :PipingLine, :System ;
+    rdfs:range :Material .
+
+:hasOperatingCondition a owl:ObjectProperty ;
+    rdfs:label "hasOperatingCondition" ;
+    skos:prefLabel "has operating condition"@en ;
+    skos:altLabel "designedFor"@en, "operatesUnder"@en ;
+    skos:definition "Links a system, equipment, or process to an operating, design, or environmental condition."@en ;
+    rdfs:domain :System, :Equipment, :Process ;
+    rdfs:range :Condition .
+
+:monitors a owl:ObjectProperty ;
+    rdfs:label "monitors" ;
+    skos:prefLabel "monitors"@en ;
+    skos:altLabel "controls"@en ;
+    skos:definition "Links a control loop, digital resource, or component to a system, equipment, or process it monitors or controls."@en ;
+    rdfs:domain :ControlLoop, :DigitalResource, :Component ;
+    rdfs:range :System, :Equipment, :Process .
+
+:hasRole a owl:ObjectProperty ;
+    rdfs:label "hasRole" ;
+    skos:prefLabel "has role"@en ;
+    skos:definition "Links a person or organization to a named organizational or contractual role."@en ;
+    rdfs:domain :Person, :Organization ;
+    rdfs:range :Role .
+
+:hasFinancialInstrument a owl:ObjectProperty ;
+    rdfs:label "hasFinancialInstrument" ;
+    skos:prefLabel "has financial instrument"@en ;
+    skos:definition "Links a procurement artifact, contract, or organization to an associated financial instrument such as a bank guarantee or bond."@en ;
+    rdfs:domain :ProcurementArtifact, :LegalInstrument, :Organization ;
+    rdfs:range :FinancialInstrument .
+
+:appliesPrinciple a owl:ObjectProperty ;
+    rdfs:label "appliesPrinciple" ;
+    skos:prefLabel "applies principle"@en ;
+    skos:definition "Links a process, system, or requirement to an underlying scientific concept or physical phenomenon."@en ;
+    rdfs:domain :Process, :System, :Requirement ;
+    rdfs:range :ScientificConcept .
 
 # =============================================================================
 # Datatype Properties (Scalar Attributes)
@@ -1045,8 +1150,15 @@
     skos:definition "Optional extraction confidence score represented as a decimal."@en .
 
 :hasSectionTitle a owl:DatatypeProperty ;
-    rdfs:domain :DocumentSection ;
+    rdfs:domain :Document ;
     rdfs:range xsd:string ;
     rdfs:label "hasSectionTitle" ;
     skos:prefLabel "has section title"@en ;
-    skos:definition "The title of a document section or clause."@en .
+    skos:definition "The title of a document or document section/clause."@en .
+
+:hasDescription a owl:DatatypeProperty ;
+    rdfs:domain owl:Thing ;
+    rdfs:range xsd:string ;
+    rdfs:label "hasDescription" ;
+    skos:prefLabel "has description"@en ;
+    skos:definition "A concise textual description or summary of an entity, asset, or requirement."@en .

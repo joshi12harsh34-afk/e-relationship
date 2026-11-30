@@ -60,6 +60,42 @@ def _serialize_triplet(triplet: Any, text_to_id: dict[str, str]) -> dict[str, An
     }
 
 
+def _build_text_to_id(nodes: list[dict[str, Any]]) -> dict[str, str]:
+    """Map canonical node texts and recorded surface forms (casefolded) to node IDs."""
+    text_to_id: dict[str, str] = {}
+    for n in nodes:
+        nid = n["id"]
+        txt = str(n.get("text") or "").strip().casefold()
+        if txt:
+            text_to_id.setdefault(txt, nid)
+        for sf in (n.get("metadata") or {}).get("surface_forms") or []:
+            sf_cf = str(sf or "").strip().casefold()
+            if sf_cf:
+                text_to_id.setdefault(sf_cf, nid)
+    return text_to_id
+
+
+def _format_graph_validation(validation: Any) -> dict[str, Any]:
+    """Extract Semantica GraphValidator ValidationResult fields cleanly across versions."""
+    if hasattr(validation, "to_dict"):
+        raw = validation.to_dict()
+        issues = raw.get("issues") or []
+        errors = [i for i in issues if str(i.get("severity", "")).lower() == "error"]
+        warnings = [i for i in issues if str(i.get("severity", "")).lower() == "warning"]
+        return {
+            "valid": bool(raw.get("is_valid", True)),
+            "errors": errors,
+            "warnings": warnings,
+            "issue_count": len(issues),
+            "stats": raw.get("stats") or {},
+        }
+    return {
+        "valid": bool(getattr(validation, "is_valid", getattr(validation, "valid", True))),
+        "errors": list(getattr(validation, "errors", []) or []),
+        "warnings": list(getattr(validation, "warnings", []) or []),
+    }
+
+
 def build_knowledge_graph(
     *,
     source_file: str,
@@ -70,19 +106,60 @@ def build_knowledge_graph(
 ) -> dict[str, Any]:
     """Build and validate a knowledge graph via GraphBuilder, GraphValidator, and OntologyQualityGate."""
     nodes = [_serialize_entity(e, i) for i, e in enumerate(entities)]
-    text_to_id = {n["text"].casefold(): n["id"] for n in nodes if n["text"]}
+    text_to_id = _build_text_to_id(nodes)
 
     rel_edges = [_serialize_relation(r, text_to_id) for r in relations]
     trip_edges = [_serialize_triplet(t, text_to_id) for t in triplets]
-    all_edges = rel_edges + trip_edges
 
-    # Attach literal/datatype triplets as properties on their subject node for GraphBuilder
+    # Deduplicate combined edges, drop self-loops, and quarantine dangling endpoints
+    deduped_edges: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+    dropped_edges: list[dict[str, Any]] = []
+
+    for edge in rel_edges + trip_edges:
+        sid = str(edge.get("subject_id") or "")
+        oid = str(edge.get("object_id") or "")
+        lit = edge.get("object_literal")
+        pred = str(edge.get("predicate") or "").strip()
+
+        if not sid or not pred:
+            dropped_edges.append({**edge, "drop_reason": "missing_subject_or_predicate"})
+            continue
+        if not oid and lit is None:
+            dropped_edges.append({**edge, "drop_reason": "dangling_object"})
+            continue
+        if oid and sid == oid:
+            dropped_edges.append({**edge, "drop_reason": "self_loop"})
+            continue
+
+        key = (sid, pred, oid, "" if oid else str(lit or "").strip().casefold())
+        prev = deduped_edges.get(key)
+        if prev is None or float(edge.get("confidence", 0.0) or 0.0) > float(
+            prev.get("confidence", 0.0) or 0.0
+        ):
+            deduped_edges[key] = edge
+
+    all_edges = list(deduped_edges.values())
+
+    # Attach literal/datatype triplets as properties on their subject node (preserving multiple values)
     entity_props: dict[str, dict[str, Any]] = {n["id"]: dict(n["metadata"]) for n in nodes}
-    for edge in trip_edges:
+    for edge in all_edges:
         if edge["subject_id"] and not edge["object_id"] and edge.get("object_literal") is not None:
-            entity_props.setdefault(edge["subject_id"], {})[edge["predicate"]] = edge["object_literal"]
+            props = entity_props.setdefault(edge["subject_id"], {})
+            pred = edge["predicate"]
+            val = edge["object_literal"]
+            if pred not in props:
+                props[pred] = val
+            elif isinstance(props[pred], list):
+                if val not in props[pred]:
+                    props[pred].append(val)
+            elif props[pred] != val:
+                props[pred] = [props[pred], val]
 
-    builder = GraphBuilder()
+    builder = GraphBuilder(
+        merge_entities=True,
+        entity_resolution_strategy="exact",
+        resolve_conflicts=True,
+    )
     kg_input = {
         "entities": [
             {"id": n["id"], "name": n["text"], "type": n["label"], "properties": entity_props.get(n["id"], {})}
@@ -107,13 +184,11 @@ def build_knowledge_graph(
         "source_file": source_file,
         "node_count": len(nodes),
         "edge_count": len(all_edges),
+        "dropped_edge_count": len(dropped_edges),
         "nodes": nodes,
         "edges": all_edges,
-        "graph_validation": {
-            "valid": getattr(validation, "valid", True),
-            "errors": getattr(validation, "errors", []) or [],
-            "warnings": getattr(validation, "warnings", []) or [],
-        },
+        "dropped_edges": dropped_edges,
+        "graph_validation": _format_graph_validation(validation),
     }
 
     if ontology is not None:

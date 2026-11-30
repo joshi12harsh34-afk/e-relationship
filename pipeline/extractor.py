@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 import json
 from pathlib import Path
+import re
 from typing import Any
 
 from semantica.deduplication import DuplicateDetector, EntityMerger
@@ -81,6 +82,48 @@ class RawExtractionResult:
 FALLBACK_ENTITY_LABEL = "Other"
 FALLBACK_RELATION_PREDICATE = "otherRelation"
 
+# Matches structured engineering/document tags & codes (e.g. 22-PK-3801, XV-38016, 6746-PIP-022-EC-0001)
+_STRUCTURED_TAG_RE = re.compile(r"\b[A-Za-z0-9]{2,}(?:-[A-Za-z0-9/]+)+\b")
+
+
+# Matches compound multi-entity conjunctions (e.g. "OrgA and OrgB", "A & B")
+_COMPOUND_CONJ_RE = re.compile(r"\s+(?:and|&|/)\s+", re.IGNORECASE)
+
+
+def _is_compound_conjunction(text: str) -> bool:
+    """Return True if text joins multiple entities with 'and', '&', or '/'."""
+    return bool(_COMPOUND_CONJ_RE.search(text or ""))
+
+
+def _extract_tags(text: str) -> set[str]:
+    """Return normalized structured alphanumeric tag/code tokens found in text."""
+    return {m.group(0).casefold() for m in _STRUCTURED_TAG_RE.finditer(text or "")}
+
+
+def _have_conflicting_tags(text_a: str, text_b: str) -> bool:
+    """Return True if both texts contain structured tags that differ (must never be merged)."""
+    tags_a = _extract_tags(text_a)
+    tags_b = _extract_tags(text_b)
+    return bool(tags_a and tags_b and tags_a != tags_b)
+
+
+def _record_surface_form(obj: Any, text: str) -> None:
+    """Track an entity's surface form in metadata['surface_forms'] for downstream linking."""
+    cleaned = " ".join(str(text or "").split())
+    if not cleaned:
+        return
+    meta = getattr(obj, "metadata", None)
+    if not isinstance(meta, dict):
+        meta = {}
+        try:
+            obj.metadata = meta
+        except Exception:
+            return
+    forms = list(meta.get("surface_forms") or [])
+    if cleaned not in forms:
+        forms.append(cleaned)
+        meta["surface_forms"] = forms
+
 
 def _set_metadata_field(obj: Any, key: str, value: Any) -> None:
     """Safely attach a key/value pair to an extracted object's metadata dict."""
@@ -133,23 +176,64 @@ class OntologyGuidedExtractor:
         self.triplet_extractor = TripletExtractor(method="llm", include_provenance=True)
 
     def _build_entity_system_prompt(self) -> str:
-        allowed = ", ".join(self.ontology.entity_types)
+        lines = []
+        for cls in self.ontology.entity_types:
+            defn = self.ontology.class_definitions.get(cls, "")
+            lines.append(f"- {cls}: {defn}" if defn else f"- {cls}")
+        catalog = "\n".join(lines)
         return (
-            "You are a strict ontology-constrained entity extractor. "
-            f"You MUST ONLY use entity types from this exact list: [{allowed}]. "
-            f"Do NOT invent, rename, or create any new entity types. "
-            f"If an extracted entity does not clearly match any provided type, "
-            f"you MUST label it as '{FALLBACK_ENTITY_LABEL}'."
+            "You are an ontology-guided entity extractor.\n"
+            "Prefer entity types from this ontology catalog:\n"
+            f"{catalog}\n\n"
+            "Rules:\n"
+            "1. Use the exact canonical class name from the list above whenever a class applies.\n"
+            "2. Split comma-separated lists of distinct equipment/valve/document tags into separate entities.\n"
+            "3. Skip boilerplate table-of-contents lines, bare revision/page numbers (e.g., '00', '01', '02'), "
+            "and generic approval-code legend rows.\n"
+            "4. Only if a genuinely domain-relevant entity does not match any ontology class, "
+            "assign a concise PascalCase candidate type name rather than guessing an unrelated class."
         )
 
     def _build_relation_system_prompt(self) -> str:
-        allowed = ", ".join(self.ontology.relation_types)
+        lines = []
+        for pred in self.ontology.relation_types:
+            doms, rngs = self.ontology.compact_signatures.get(pred, ([], []))
+            dom_str = "|".join(doms) if doms else "Any"
+            rng_str = "|".join(rngs) if rngs else "Any"
+            defn = self.ontology.predicate_definitions.get(pred, "")
+            sig = f"{pred} ({dom_str} -> {rng_str})"
+            lines.append(f"- {sig}: {defn}" if defn else f"- {sig}")
+        catalog = "\n".join(lines)
         return (
-            "You are a strict ontology-constrained relationship extractor. "
-            f"You MUST ONLY use relationship predicates from this exact list: [{allowed}]. "
-            f"Do NOT invent, rename, or create any new predicates. "
-            f"If a relationship does not clearly match any provided predicate, "
-            f"you MUST use '{FALLBACK_RELATION_PREDICATE}'."
+            "You are an ontology-guided relationship extractor.\n"
+            "Prefer predicates from this ontology catalog and respect each predicate's (Domain -> Range) types:\n"
+            f"{catalog}\n\n"
+            "Rules:\n"
+            "1. Use the exact canonical predicate name whose (Domain -> Range) matches the subject and object entity types.\n"
+            "2. Only link entities that actually appear in the text; do not invent full-sentence objects.\n"
+            "3. If a clear factual relation is not covered by any predicate above, "
+            "use a concise camelCase candidate predicate rather than misapplying an incompatible predicate."
+        )
+
+    def _build_triplet_system_prompt(self) -> str:
+        lines = []
+        for pred in self.ontology.all_predicate_types:
+            doms, rngs = self.ontology.compact_signatures.get(pred, ([], []))
+            dom_str = "|".join(doms) if doms else "Any"
+            is_dt = pred in self.ontology.datatype_properties
+            rng_str = f"literal:{'|'.join(rngs)}" if is_dt and rngs else ("|".join(rngs) if rngs else "Any")
+            defn = self.ontology.predicate_definitions.get(pred, "")
+            sig = f"{pred} ({dom_str} -> {rng_str})"
+            lines.append(f"- {sig}: {defn}" if defn else f"- {sig}")
+        catalog = "\n".join(lines)
+        return (
+            "You are an ontology-guided triplet extractor for both entity-entity relations and scalar attributes.\n"
+            "Use predicates from this catalog (object properties link two entities; literal properties attach concise scalar values):\n"
+            f"{catalog}\n\n"
+            "Rules:\n"
+            "1. Use datatype predicates (literal:...) for concise scalar values like tags, revisions, pressures, temperatures, capacities, and codes.\n"
+            "2. Do not copy long prose sentences as literal objects.\n"
+            "3. Use the exact canonical predicate names listed above whenever they apply."
         )
 
     def _normalize_entities(
@@ -157,17 +241,14 @@ class OntologyGuidedExtractor:
         entities: list[Any],
         applied_aliases: dict[str, str] | None = None,
     ) -> list[Any]:
-        """Map extracted entity labels to canonical ontology concepts; fallback unknown labels to Other."""
+        """Map extracted entity label aliases to canonical ontology concepts without masking OOV labels."""
         concepts = self.ontology.schema.concepts
         for entity in entities:
+            _record_surface_form(entity, getattr(entity, "text", ""))
             raw_label = getattr(entity, "label", None)
             if not isinstance(raw_label, str) or not raw_label.strip():
-                try:
-                    entity.label = FALLBACK_ENTITY_LABEL
-                    _set_metadata_field(entity, "original_label", raw_label or "")
-                    _set_metadata_field(entity, "fallback_reason", "empty_label")
-                except Exception:
-                    pass
+                _set_metadata_field(entity, "original_label", raw_label or "")
+                _set_metadata_field(entity, "out_of_vocabulary", True)
                 continue
 
             canonical = self.ontology.normalize_entity_label(raw_label)
@@ -183,11 +264,7 @@ class OntologyGuidedExtractor:
                         pass
             else:
                 _set_metadata_field(entity, "original_label", raw_label)
-                _set_metadata_field(entity, "fallback_reason", "out_of_vocabulary")
-                try:
-                    entity.label = FALLBACK_ENTITY_LABEL
-                except Exception:
-                    pass
+                _set_metadata_field(entity, "out_of_vocabulary", True)
         return entities
 
     def _pick_best_member(self, members: list[dict[str, Any]]) -> Any | None:
@@ -225,6 +302,10 @@ class OntologyGuidedExtractor:
                     float(getattr(e, "confidence", 0.0) or 0.0),
                 ),
             )
+            for member in group:
+                _record_surface_form(best, getattr(member, "text", ""))
+                for sf in (getattr(member, "metadata", None) or {}).get("surface_forms") or []:
+                    _record_surface_form(best, sf)
             pre_dedup.append(best)
 
         if len(pre_dedup) < 2:
@@ -253,6 +334,14 @@ class OntologyGuidedExtractor:
                 members = list(getattr(group, "entities", None) or [])
                 if len(members) < 2:
                     continue
+                # Guard: never fuzzy-merge entities with conflicting structured tags (e.g. 22-PK-3801 vs 22-PK-3804)
+                member_texts = [str(m.get("text") or "") for m in members if isinstance(m, dict)]
+                if any(
+                    _have_conflicting_tags(member_texts[i], member_texts[j])
+                    for i in range(len(member_texts))
+                    for j in range(i + 1, len(member_texts))
+                ):
+                    continue
                 op = self.entity_merger.merge_entity_group(
                     members, strategy="keep_highest_confidence"
                 )
@@ -261,10 +350,14 @@ class OntologyGuidedExtractor:
                 if src is None or str(getattr(src, "label", "") or "") not in concepts:
                     src = self._pick_best_member(members) or src
                 if src is not None:
-                    kept.append(src)
                     for m in members:
-                        if isinstance(m, dict) and m.get("id"):
-                            consumed.add(m["id"])
+                        if isinstance(m, dict):
+                            _record_surface_form(src, m.get("text", ""))
+                            for sf in (m.get("metadata") or {}).get("surface_forms") or []:
+                                _record_surface_form(src, sf)
+                            if m.get("id"):
+                                consumed.add(m["id"])
+                    kept.append(src)
             for row in rows:
                 if row["id"] not in consumed:
                     kept.append(row["_src"])
@@ -279,7 +372,7 @@ class OntologyGuidedExtractor:
         applied_entity_aliases: dict[str, str] | None = None,
         applied_predicate_aliases: dict[str, str] | None = None,
     ) -> list[Any]:
-        """Normalize relation predicates strictly via domain.ttl aliases, fallback unknowns, and remove duplicates."""
+        """Normalize relation endpoint/predicate aliases via domain.ttl and deduplicate without masking violations."""
         concepts = self.ontology.schema.concepts
 
         deduped: dict[tuple[str, str, str], Any] = {}
@@ -289,24 +382,17 @@ class OntologyGuidedExtractor:
             if not subj or not obj:
                 continue
 
-            # Ensure endpoint labels are normalized (or fallback to Other)
             for ep in (subj, obj):
                 lbl = getattr(ep, "label", None)
                 if isinstance(lbl, str) and lbl:
                     norm_lbl = self.ontology.normalize_entity_label(lbl)
-                    if norm_lbl in concepts:
-                        if norm_lbl != lbl:
-                            if applied_entity_aliases is not None:
-                                applied_entity_aliases[lbl] = norm_lbl
-                            try:
-                                ep.label = norm_lbl
-                            except Exception:
-                                pass
-                    else:
+                    if norm_lbl in concepts and norm_lbl != lbl:
+                        if applied_entity_aliases is not None:
+                            applied_entity_aliases[lbl] = norm_lbl
                         _set_metadata_field(ep, "original_label", lbl)
-                        _set_metadata_field(ep, "fallback_reason", "out_of_vocabulary")
+                        _set_metadata_field(ep, "mapped_from_alias", True)
                         try:
-                            ep.label = FALLBACK_ENTITY_LABEL
+                            ep.label = norm_lbl
                         except Exception:
                             pass
 
@@ -314,35 +400,18 @@ class OntologyGuidedExtractor:
             canonical = self.ontology.normalize_predicate(pred)
 
             if canonical in self.ontology.schema.predicates:
-                pred_spec = self.ontology.schema.predicates[canonical]
-                subj_label = str(getattr(subj, "label", "") or "")
-                obj_label = str(getattr(obj, "label", "") or "")
-                domain_ok = not pred_spec.domain or subj_label in pred_spec.domain
-                range_ok = not pred_spec.range or obj_label in pred_spec.range
-                if domain_ok and range_ok:
-                    if canonical != pred:
-                        if applied_predicate_aliases is not None:
-                            applied_predicate_aliases[pred] = canonical
-                        _set_metadata_field(rel, "original_predicate", pred)
-                        _set_metadata_field(rel, "mapped_from_alias", True)
-                        try:
-                            rel.predicate = canonical
-                        except Exception:
-                            pass
-                else:
-                    _set_metadata_field(rel, "original_predicate", canonical)
-                    _set_metadata_field(rel, "fallback_reason", "domain_range_violation")
+                if canonical != pred:
+                    if applied_predicate_aliases is not None:
+                        applied_predicate_aliases[pred] = canonical
+                    _set_metadata_field(rel, "original_predicate", pred)
+                    _set_metadata_field(rel, "mapped_from_alias", True)
                     try:
-                        rel.predicate = FALLBACK_RELATION_PREDICATE
+                        rel.predicate = canonical
                     except Exception:
                         pass
             else:
                 _set_metadata_field(rel, "original_predicate", pred)
-                _set_metadata_field(rel, "fallback_reason", "out_of_vocabulary")
-                try:
-                    rel.predicate = FALLBACK_RELATION_PREDICATE
-                except Exception:
-                    pass
+                _set_metadata_field(rel, "out_of_vocabulary", True)
 
             dedup_key = (
                 str(getattr(subj, "text", subj) or "").strip().casefold(),
@@ -358,7 +427,7 @@ class OntologyGuidedExtractor:
         return list(deduped.values())
 
     def _apply_coreference(self, entities: list[Any], coref_chains: Any) -> list[Any]:
-        """Resolve pronoun and same-type coreferent entity mentions to their canonical representative."""
+        """Resolve pronouns and safe same-type coreferent mentions while protecting distinct tags & specific titles."""
         if not coref_chains or not isinstance(coref_chains, list):
             return entities
 
@@ -366,24 +435,65 @@ class OntologyGuidedExtractor:
         pronoun_to_rep: dict[str, str] = {}
 
         for chain in coref_chains:
+            mentions = list(getattr(chain, "mentions", None) or [])
+            if len(mentions) < 2:
+                continue
+
+            chain_type = str(getattr(chain, "entity_type", "") or "").strip()
+            non_pronoun_texts = [
+                str(getattr(m, "text", "") or "").strip()
+                for m in mentions
+                if str(getattr(m, "mention_type", "") or "") != "pronoun"
+                and str(getattr(m, "text", "") or "").strip()
+            ]
+            # Prefer the most informative (longest) valid non-pronoun mention as canonical representative
             rep = getattr(chain, "representative", None)
             rep_text = str(getattr(rep, "text", "") or "").strip()
-            chain_type = str(getattr(chain, "entity_type", "") or "").strip()
-            if not rep_text:
+            if non_pronoun_texts:
+                same_type_texts = [
+                    str(getattr(m, "text", "") or "").strip()
+                    for m in mentions
+                    if str(getattr(m, "mention_type", "") or "") != "pronoun"
+                    and str((getattr(m, "metadata", None) or {}).get("entity_label") or "") == chain_type
+                    and str(getattr(m, "text", "") or "").strip()
+                ]
+                candidates = same_type_texts or non_pronoun_texts
+                non_compound = [c for c in candidates if not _is_compound_conjunction(c)]
+                rep_text = max(non_compound or candidates, key=len)
+
+            # Reject short or purely numeric representatives (e.g. "00", "01", "02")
+            if len(rep_text) < 3 or rep_text.isdigit():
                 continue
-            for m in getattr(chain, "mentions", None) or []:
+
+            for m in mentions:
                 m_text = str(getattr(m, "text", "") or "").strip()
                 if not m_text or m_text.casefold() == rep_text.casefold():
                     continue
                 m_type = str(getattr(m, "mention_type", "") or "")
                 m_meta = getattr(m, "metadata", None) or {}
                 m_label = str(m_meta.get("entity_label") or "")
+
                 if m_type == "pronoun":
                     target = str(getattr(m, "entity_id", "") or rep_text).strip()
-                    if target:
+                    if len(target) >= 3 and not target.isdigit():
                         pronoun_to_rep[m_text.casefold()] = target
                 elif m_label and chain_type and m_label == chain_type:
-                    mention_to_rep[(m_text.casefold(), m_label)] = rep_text
+                    # Never merge mentions that carry conflicting structured tags (e.g. 22-PK-3901 vs 22-PK-3801)
+                    if _have_conflicting_tags(m_text, rep_text):
+                        continue
+                    # Never replace a single entity with a compound "X and Y" phrase
+                    if _is_compound_conjunction(rep_text) and not _is_compound_conjunction(m_text):
+                        continue
+                    # Never replace a longer specific phrase with a shorter generic word
+                    if len(rep_text) < len(m_text) and len(rep_text.split()) == 1:
+                        continue
+                    # Require meaningful lexical overlap (e.g. acronym/substring of representative, not bare digits)
+                    m_cf = m_text.casefold()
+                    rep_cf = rep_text.casefold()
+                    if len(m_text) < 3 or m_text.isdigit():
+                        continue
+                    if m_cf in rep_cf or rep_cf in m_cf:
+                        mention_to_rep[(m_cf, m_label)] = rep_text
 
         for entity in entities:
             text = str(getattr(entity, "text", "") or "").strip()
@@ -391,7 +501,9 @@ class OntologyGuidedExtractor:
             if not text:
                 continue
             resolved = mention_to_rep.get((text.casefold(), label)) or pronoun_to_rep.get(text.casefold())
-            if resolved and resolved != text:
+            if resolved and resolved != text and not _have_conflicting_tags(text, resolved):
+                _record_surface_form(entity, text)
+                _record_surface_form(entity, resolved)
                 _set_metadata_field(entity, "coref_original_text", text)
                 try:
                     entity.text = resolved
@@ -404,13 +516,14 @@ class OntologyGuidedExtractor:
         triplets: list[Any],
         applied_predicate_aliases: dict[str, str] | None = None,
     ) -> list[Any]:
-        """Normalize triplet predicates via domain.ttl aliases and fall back unknowns to otherRelation."""
+        """Normalize triplet predicates via domain.ttl aliases (object + datatype) without masking OOV predicates."""
+        known_preds = set(self.ontology.schema.predicates) | set(self.ontology.datatype_properties)
         for triplet in triplets:
             pred = str(getattr(triplet, "predicate", "") or "").strip()
             if not pred:
                 continue
             canonical = self.ontology.normalize_predicate(pred)
-            if canonical in self.ontology.schema.predicates:
+            if canonical in known_preds:
                 if canonical != pred:
                     if applied_predicate_aliases is not None:
                         applied_predicate_aliases[pred] = canonical
@@ -422,11 +535,7 @@ class OntologyGuidedExtractor:
                         pass
             else:
                 _set_metadata_field(triplet, "original_predicate", pred)
-                _set_metadata_field(triplet, "fallback_reason", "out_of_vocabulary")
-                try:
-                    triplet.predicate = FALLBACK_RELATION_PREDICATE
-                except Exception:
-                    pass
+                _set_metadata_field(triplet, "out_of_vocabulary", True)
         return triplets
 
     def extract(self, text: str, *, step_dir: Path | None = None) -> RawExtractionResult:
@@ -453,20 +562,23 @@ class OntologyGuidedExtractor:
         }
         entity_opts = {**common_opts, "system_prompt": self._build_entity_system_prompt()}
         relation_opts = {**common_opts, "system_prompt": self._build_relation_system_prompt()}
+        triplet_opts = {**common_opts, "system_prompt": self._build_triplet_system_prompt()}
 
         applied_entity_aliases: dict[str, str] = {}
         applied_predicate_aliases: dict[str, str] = {}
 
-        # 1. Entities per chunk
+        # 1. Entities per chunk (track chunk-scoped lists so coreference uses matching offsets)
+        chunk_entity_lists: list[list[Any]] = []
         for chunk in chunks:
+            found: list[Any] = []
             try:
                 found = self.ner.extract_entities(chunk, **entity_opts) or []
-                result.entities.extend(found)
             except Exception as exc:
                 result.warnings.append(f"extract_entities failed on chunk: {exc}")
-        result.entities = self._normalize_entities(
-            result.entities, applied_aliases=applied_entity_aliases
-        )
+            found = self._normalize_entities(found, applied_aliases=applied_entity_aliases)
+            chunk_entity_lists.append(found)
+            result.entities.extend(found)
+
         _write_step(
             step_dir,
             "02_ner_entities.json",
@@ -477,23 +589,27 @@ class OntologyGuidedExtractor:
             },
         )
 
-        # 2. Coreference resolution (apply chains to entities before deduplication)
-        coref_result: Any = None
-        if result.entities:
+        # 2. Coreference resolution per cleaned chunk (matching chunk-relative character offsets)
+        all_coref_chains: list[Any] = []
+        for chunk, chunk_ents in zip(chunks, chunk_entity_lists):
+            if not chunk_ents:
+                continue
             try:
-                coref_result = self.coref_resolver.resolve_coreferences(
-                    text, entities=result.entities, **common_opts
+                chains = self.coref_resolver.resolve_coreferences(
+                    chunk, entities=chunk_ents, **common_opts
                 )
-                result.entities = self._apply_coreference(result.entities, coref_result)
+                if chains:
+                    all_coref_chains.extend(chains)
+                    self._apply_coreference(chunk_ents, chains)
             except Exception as exc:
-                result.warnings.append(f"coreference skipped: {exc}")
+                result.warnings.append(f"coreference skipped on chunk: {exc}")
         _write_step(
             step_dir,
             "03_coreference.json",
             {
                 "entity_count": len(result.entities),
                 "entities": [_dump_entity(e) for e in result.entities],
-                "coreference_result": coref_result,
+                "coreference_result": all_coref_chains,
                 "warnings": list(result.warnings),
             },
         )
@@ -510,14 +626,20 @@ class OntologyGuidedExtractor:
             },
         )
 
-        # 4. Relations & triplets per chunk (scoped to entities appearing in each chunk)
+        # 4. Relations & triplets per chunk (scoped to entities whose text or surface forms appear in chunk)
+        def _entity_in_chunk(ent: Any, chunk_cf: str) -> bool:
+            txt = str(getattr(ent, "text", "") or "").strip().casefold()
+            if txt and txt in chunk_cf:
+                return True
+            for sf in (getattr(ent, "metadata", None) or {}).get("surface_forms") or []:
+                sf_cf = str(sf or "").strip().casefold()
+                if sf_cf and sf_cf in chunk_cf:
+                    return True
+            return False
+
         for chunk in chunks:
             chunk_lower = chunk.casefold()
-            chunk_entities = [
-                e
-                for e in result.entities
-                if str(getattr(e, "text", "") or "").strip().casefold() in chunk_lower
-            ]
+            chunk_entities = [e for e in result.entities if _entity_in_chunk(e, chunk_lower)]
             if not chunk_entities:
                 chunk_entities = result.entities
 
@@ -539,7 +661,7 @@ class OntologyGuidedExtractor:
                         chunk,
                         entities=chunk_entities,
                         relations=chunk_rels,
-                        **relation_opts,
+                        **triplet_opts,
                     )
                     or []
                 )
@@ -569,20 +691,27 @@ class OntologyGuidedExtractor:
             },
         )
 
+        concepts = self.ontology.schema.concepts
+        known_obj_preds = self.ontology.schema.predicates
+        known_all_preds = set(known_obj_preds) | set(self.ontology.datatype_properties)
+
         other_entities = [
             _dump_entity(e)
             for e in result.entities
-            if str(getattr(e, "label", "") or "") == FALLBACK_ENTITY_LABEL
+            if str(getattr(e, "label", "") or "") not in concepts
+            or str(getattr(e, "label", "") or "") == FALLBACK_ENTITY_LABEL
         ]
         other_relations = [
             _dump_relation(r)
             for r in result.relations
-            if str(getattr(r, "predicate", "") or "") == FALLBACK_RELATION_PREDICATE
+            if str(getattr(r, "predicate", "") or "") not in known_obj_preds
+            or str(getattr(r, "predicate", "") or "") == FALLBACK_RELATION_PREDICATE
         ]
         other_triplets = [
             _dump_triplet(t)
             for t in result.triplets
-            if str(getattr(t, "predicate", "") or "") == FALLBACK_RELATION_PREDICATE
+            if str(getattr(t, "predicate", "") or "") not in known_all_preds
+            or str(getattr(t, "predicate", "") or "") == FALLBACK_RELATION_PREDICATE
         ]
         _write_step(
             step_dir,

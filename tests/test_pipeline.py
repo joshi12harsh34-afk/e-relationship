@@ -176,19 +176,146 @@ class OntologyPipelineTests(unittest.TestCase):
         self.assertEqual(validated.triplets[0].subject, "22-K-3904")
 
     def test_strip_repeated_page_headers(self) -> None:
-        from pipeline.chunker import strip_repeated_page_headers
+        from pipeline.chunker import strip_repeated_page_headers, strip_toc_entries
 
         sample = (
             "<!-- page 1 -->\n<table><tr><td>Client IOCL</td><td>Page</td><td>1</td><td>of</td><td>3</td></tr></table>\n"
+            "1 General....3\n2 Applicable Codes....4\n"
             "## 1 General\nBody text.\n"
             "<!-- page 2 -->\n<table><tr><td>Client IOCL</td><td>Page</td><td>2</td><td>of</td><td>3</td></tr></table>\n"
             "## 2 Standards\nMore text."
         )
-        cleaned = strip_repeated_page_headers(sample)
+        cleaned = strip_toc_entries(strip_repeated_page_headers(sample))
         self.assertIn("Page</td><td>1</td>", cleaned)
         self.assertNotIn("Page</td><td>2</td>", cleaned)
+        self.assertNotIn("1 General....3", cleaned)
         self.assertIn("## 1 General", cleaned)
         self.assertIn("## 2 Standards", cleaned)
+
+    def test_coreference_guards_tags_numbers_and_titles(self) -> None:
+        from types import SimpleNamespace
+        from pipeline.extractor import OntologyGuidedExtractor
+
+        ext = OntologyGuidedExtractor.__new__(OntologyGuidedExtractor)
+        ext.ontology = self.ontology
+
+        e_sys1 = Entity(text="22-PK-3801", label="System", start_char=0, end_char=10, confidence=0.95)
+        e_sys2 = Entity(text="22-PK-3901", label="System", start_char=15, end_char=25, confidence=0.95)
+        e_doc = Entity(
+            text="Technical Specification For Package",
+            label="Document",
+            start_char=30,
+            end_char=65,
+            confidence=0.95,
+        )
+
+        # Simulated noisy chains from CoreferenceResolver
+        bad_tag_chain = SimpleNamespace(
+            entity_type="System",
+            representative=SimpleNamespace(text="22-PK-3801"),
+            mentions=[
+                SimpleNamespace(text="01", mention_type="entity", metadata={"entity_label": "Other"}),
+                SimpleNamespace(text="22-PK-3801", mention_type="entity", metadata={"entity_label": "System"}),
+                SimpleNamespace(text="22-PK-3901", mention_type="entity", metadata={"entity_label": "System"}),
+            ],
+        )
+        bad_title_chain = SimpleNamespace(
+            entity_type="Document",
+            representative=SimpleNamespace(text="specification"),
+            mentions=[
+                SimpleNamespace(
+                    text="Technical Specification For Package",
+                    mention_type="entity",
+                    metadata={"entity_label": "Document"},
+                ),
+                SimpleNamespace(text="specification", mention_type="entity", metadata={"entity_label": "Document"}),
+            ],
+        )
+
+        e_org = Entity(text="Acme", label="Organization", start_char=70, end_char=74, confidence=0.95)
+        bad_compound_chain = SimpleNamespace(
+            entity_type="Organization",
+            representative=SimpleNamespace(text="Acme and Partner"),
+            mentions=[
+                SimpleNamespace(text="Acme", mention_type="entity", metadata={"entity_label": "Organization"}),
+                SimpleNamespace(
+                    text="Acme and Partner",
+                    mention_type="entity",
+                    metadata={"entity_label": "Organization"},
+                ),
+            ],
+        )
+
+        resolved = ext._apply_coreference(
+            [e_sys1, e_sys2, e_doc, e_org],
+            [bad_tag_chain, bad_title_chain, bad_compound_chain],
+        )
+        texts = [e.text for e in resolved]
+        self.assertEqual(
+            texts,
+            ["22-PK-3801", "22-PK-3901", "Technical Specification For Package", "Acme"],
+        )
+
+    def test_datatype_properties_validation_and_unmapped_capture(self) -> None:
+        self.assertIn("hasPressure", self.ontology.datatype_properties)
+        self.assertEqual(self.ontology.normalize_predicate("hasActivity"), "requiresActivity")
+        self.assertEqual(self.ontology.normalize_predicate("conformsTo"), "compliesWith")
+
+        eq = Entity(text="Pump-101", label="Equipment", start_char=0, end_char=8, confidence=0.95)
+        oov = Entity(text="Mystery", label="InventedClass", start_char=10, end_char=17, confidence=0.9)
+        valid_trip = Triplet(subject="Pump-101", predicate="hasPressure", object="12 bar", confidence=0.9)
+        bad_trip = Triplet(subject="Pump-101", predicate="inventedAttr", object="foo", confidence=0.9)
+
+        validated = validate_against_schema(
+            entities=[eq, oov],
+            relations=[],
+            triplets=[valid_trip, bad_trip],
+            schema=self.ontology.schema,
+            datatype_properties=self.ontology.datatype_properties,
+            min_confidence=0.35,
+        )
+        self.assertEqual(len(validated.entities), 1)
+        self.assertEqual(len(validated.unmapped_entities), 1)
+        self.assertEqual(validated.unmapped_entities[0].label, "InventedClass")
+        self.assertEqual(len(validated.triplets), 1)
+        self.assertEqual(validated.triplets[0].predicate, "hasPressure")
+        self.assertEqual(len(validated.unmapped_triplets), 1)
+
+    def test_graph_builder_quarantines_dangling_and_self_loops_and_resolves_surface_forms(self) -> None:
+        sys_ent = Entity(
+            text="System Alpha",
+            label="System",
+            start_char=0,
+            end_char=12,
+            confidence=0.95,
+            metadata={"surface_forms": ["Alpha"]},
+        )
+        eq_ent = Entity(text="Pump-101", label="Equipment", start_char=15, end_char=23, confidence=0.95)
+        ghost = Entity(text="MissingNode", label="Equipment", start_char=30, end_char=41, confidence=0.9)
+
+        # Uses surface form "Alpha" as subject
+        rel_sf = Relation(
+            subject=Entity(text="Alpha", label="System", start_char=0, end_char=5, confidence=0.9),
+            predicate="hasEquipment",
+            object=eq_ent,
+            confidence=0.9,
+        )
+        rel_self = Relation(subject=sys_ent, predicate="hasSystem", object=sys_ent, confidence=0.9)
+        rel_dangling = Relation(subject=sys_ent, predicate="hasEquipment", object=ghost, confidence=0.9)
+        dup_trip = Triplet(subject="System Alpha", predicate="hasEquipment", object="Pump-101", confidence=0.8)
+
+        graph = build_knowledge_graph(
+            source_file="inputs/sample.md",
+            entities=[sys_ent, eq_ent],
+            relations=[rel_sf, rel_self, rel_dangling],
+            triplets=[dup_trip],
+            ontology=self.ontology,
+        )
+        self.assertEqual(graph["edge_count"], 1)
+        self.assertEqual(graph["dropped_edge_count"], 2)
+        self.assertEqual(graph["edges"][0]["subject_id"], "e0")
+        self.assertEqual(graph["edges"][0]["object_id"], "e1")
+        self.assertIn("issue_count", graph["graph_validation"])
 
 
 if __name__ == "__main__":

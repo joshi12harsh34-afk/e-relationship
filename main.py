@@ -26,6 +26,7 @@ from pipeline.extractor import (
 )
 from pipeline.graph_builder import build_knowledge_graph
 from pipeline.ontology_lifecycle import (
+    bootstrap_draft_ontology,
     compare_ontology_versions,
     export_ontology_docs,
     export_shacl_shapes,
@@ -69,6 +70,7 @@ def process_file(
         relations=raw.relations,
         triplets=raw.triplets,
         schema=extractor.ontology.schema,
+        datatype_properties=extractor.ontology.datatype_properties,
         min_confidence=min_confidence,
     )
     _write_step(
@@ -78,14 +80,31 @@ def process_file(
             "entity_count": len(validated.entities),
             "relation_count": len(validated.relations),
             "triplet_count": len(validated.triplets),
+            "unmapped_entity_count": len(validated.unmapped_entities),
+            "unmapped_relation_count": len(validated.unmapped_relations),
+            "unmapped_triplet_count": len(validated.unmapped_triplets),
             "entities": [_dump_entity(e) for e in validated.entities],
             "relations": [_dump_relation(r) for r in validated.relations],
             "triplets": [_dump_triplet(t) for t in validated.triplets],
             "validation": {
                 "entities": validated.entity_validation,
                 "relations": validated.relation_validation,
+                "triplets": validated.triplet_validation,
             },
             "warnings": list(validated.warnings),
+        },
+    )
+    _write_step(
+        step_dir,
+        "unmapped_candidates.json",
+        {
+            "source": source_rel,
+            "unmapped_entity_count": len(validated.unmapped_entities),
+            "unmapped_relation_count": len(validated.unmapped_relations),
+            "unmapped_triplet_count": len(validated.unmapped_triplets),
+            "entities": [_dump_entity(e) for e in validated.unmapped_entities],
+            "relations": [_dump_relation(r) for r in validated.unmapped_relations],
+            "triplets": [_dump_triplet(t) for t in validated.unmapped_triplets],
         },
     )
 
@@ -104,9 +123,15 @@ def process_file(
         "entity_count": len(validated.entities),
         "relation_count": len(validated.relations),
         "triplet_count": len(validated.triplets),
+        "unmapped_counts": {
+            "entities": len(validated.unmapped_entities),
+            "relations": len(validated.unmapped_relations),
+            "triplets": len(validated.unmapped_triplets),
+        },
         "validation": {
             "entities": validated.entity_validation,
             "relations": validated.relation_validation,
+            "triplets": validated.triplet_validation,
         },
         "graph": graph,
         "warnings": raw.warnings + validated.warnings,
@@ -161,10 +186,46 @@ def main(argv: list[str] | None = None) -> int:
         default=None,
         help="Compare a base .ttl ontology against --ontology and print diff report",
     )
+    parser.add_argument(
+        "--propose-schema",
+        type=Path,
+        default=None,
+        help="Induce a draft ontology proposal from unmapped_candidates.json file or outputs directory and exit",
+    )
     args = parser.parse_args(argv)
 
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     settings = get_settings()
+
+    if args.propose_schema is not None:
+        target = args.propose_schema if args.propose_schema.is_absolute() else ROOT / args.propose_schema
+        candidate_files = (
+            [target]
+            if target.is_file()
+            else sorted(target.rglob("unmapped_candidates.json"))
+            if target.is_dir()
+            else []
+        )
+        if not candidate_files:
+            print(f"No unmapped_candidates.json found at {target}")
+            return 1
+        cand_entities: list[dict] = []
+        cand_rels: list[dict] = []
+        for cf in candidate_files:
+            payload = json.loads(cf.read_text(encoding="utf-8"))
+            for e in payload.get("entities") or []:
+                cand_entities.append({"text": e.get("text", ""), "type": e.get("label", "Other")})
+            for r in payload.get("relations") or []:
+                cand_rels.append(
+                    {
+                        "source": r.get("subject", ""),
+                        "type": r.get("predicate", "otherRelation"),
+                        "target": r.get("object", ""),
+                    }
+                )
+        draft = bootstrap_draft_ontology(cand_entities, cand_rels)
+        print(json.dumps(draft, indent=2, default=str))
+        return 0
 
     if args.compare_ontology is not None:
         report = compare_ontology_versions(args.compare_ontology, args.ontology)

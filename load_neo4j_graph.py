@@ -15,6 +15,7 @@ Example:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -162,7 +163,8 @@ def replace_file_graph(session, *, graph_key: str, source_file: str, nodes: list
 
         if literal is None:
             continue
-        lit_id = f'lit:{sid}:{pred}:{hash(str(literal)) & 0xFFFFFFFF:x}'
+        lit_hash = hashlib.sha256(str(literal).encode('utf-8')).hexdigest()[:12]
+        lit_id = f'lit:{sid}:{pred}:{lit_hash}'
         cypher = (
             'MATCH (s:ExtractedEntity {graph_key: $graph_key, id: $sid}) '
             'MERGE (o:ExtractedEntity:Literal {graph_key: $graph_key, id: $lit_id}) '

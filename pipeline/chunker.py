@@ -5,13 +5,14 @@ import re
 
 from semantica.split import split_recursive
 
-MARKDOWN_SEPARATORS = ["\n## ", "\n### ", "\n#### ", "\n\n", "\n", " "]
+MARKDOWN_SEPARATORS = ["\n## ", "\n### ", "\n#### ", "\n</table>\n", "\n\n", "\n", " "]
 
 _PAGE_MARKER_RE = re.compile(r"<!--\s*page\s+(\d+)\s*-->", re.IGNORECASE)
 _HEADER_TABLE_RE = re.compile(
     r"<!--\s*page\s+(?!1\b)\d+\s*-->\s*<table>(?:(?!</table).)*?Page\s*</td>\s*<td>\s*\d+\s*</td>\s*<td>\s*of\s*</td>\s*<td>\s*\d+\s*</td>(?:(?!</table).)*?</table>",
     re.IGNORECASE | re.DOTALL,
 )
+_TOC_LINE_RE = re.compile(r"^\s*\d+(?:\.\d+)*\s+.+?\.{3,}\s*\d+\s*$", re.MULTILINE)
 
 
 def strip_repeated_page_headers(text: str) -> str:
@@ -23,6 +24,14 @@ def strip_repeated_page_headers(text: str) -> str:
     return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
 
 
+def strip_toc_entries(text: str) -> str:
+    """Remove generic dot-leader Table of Contents lines (e.g., '1 General....3')."""
+    if not text:
+        return ""
+    cleaned = _TOC_LINE_RE.sub("", text)
+    return re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+
+
 def chunk_document(
     text: str,
     *,
@@ -30,7 +39,7 @@ def chunk_document(
     chunk_overlap: int = 400,
 ) -> list[str]:
     """Split a Markdown document into chunks using Semantica's split_recursive."""
-    cleaned = strip_repeated_page_headers(text or "")
+    cleaned = strip_toc_entries(strip_repeated_page_headers(text or ""))
     if not cleaned:
         return []
     if len(cleaned) <= chunk_size:
