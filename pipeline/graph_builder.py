@@ -1,0 +1,127 @@
+"""Knowledge graph assembly and validation using Semantica's kg and ontology modules."""
+from __future__ import annotations
+
+from typing import Any
+
+from semantica.kg import GraphBuilder, GraphValidator
+
+from .ontology_lifecycle import run_quality_gate, validate_graph_shacl
+from .ontology_loader import LoadedOntology
+
+
+def _serialize_entity(entity: Any, idx: int) -> dict[str, Any]:
+    if isinstance(entity, dict):
+        return {
+            "id": str(entity.get("id") or f"e{idx}"),
+            "text": str(entity.get("text") or entity.get("name") or ""),
+            "label": str(entity.get("label") or entity.get("type") or "Entity"),
+            "confidence": float(entity.get("confidence", 1.0) or 1.0),
+            "metadata": entity.get("metadata") or {},
+        }
+    return {
+        "id": f"e{idx}",
+        "text": str(getattr(entity, "text", "") or ""),
+        "label": str(getattr(entity, "label", "") or "Entity"),
+        "confidence": float(getattr(entity, "confidence", 1.0) or 1.0),
+        "metadata": getattr(entity, "metadata", None) or {},
+    }
+
+
+def _serialize_relation(rel: Any, text_to_id: dict[str, str]) -> dict[str, Any]:
+    subj = getattr(rel, "subject", None)
+    obj = getattr(rel, "object", None)
+    subj_text = str(getattr(subj, "text", subj) or "")
+    obj_text = str(getattr(obj, "text", obj) or "")
+    pred = str(getattr(rel, "predicate", "") or "")
+    return {
+        "subject_id": text_to_id.get(subj_text.casefold(), ""),
+        "subject": subj_text,
+        "predicate": pred,
+        "object_id": text_to_id.get(obj_text.casefold(), ""),
+        "object": obj_text,
+        "confidence": float(getattr(rel, "confidence", 1.0) or 1.0),
+        "metadata": getattr(rel, "metadata", None) or {},
+    }
+
+
+def _serialize_triplet(triplet: Any, text_to_id: dict[str, str]) -> dict[str, Any]:
+    subj_text = str(getattr(triplet, "subject", "") or "")
+    pred = str(getattr(triplet, "predicate", "") or "")
+    obj_text = str(getattr(triplet, "object", "") or "")
+    return {
+        "subject_id": text_to_id.get(subj_text.casefold(), ""),
+        "subject": subj_text,
+        "predicate": pred,
+        "object_id": text_to_id.get(obj_text.casefold(), ""),
+        "object_literal": None if obj_text.casefold() in text_to_id else obj_text,
+        "object": obj_text,
+        "confidence": float(getattr(triplet, "confidence", 1.0) or 1.0),
+        "metadata": getattr(triplet, "metadata", None) or {},
+    }
+
+
+def build_knowledge_graph(
+    *,
+    source_file: str,
+    entities: list[Any],
+    relations: list[Any],
+    triplets: list[Any],
+    ontology: LoadedOntology | None = None,
+) -> dict[str, Any]:
+    """Build and validate a knowledge graph via GraphBuilder, GraphValidator, and OntologyQualityGate."""
+    nodes = [_serialize_entity(e, i) for i, e in enumerate(entities)]
+    text_to_id = {n["text"].casefold(): n["id"] for n in nodes if n["text"]}
+
+    rel_edges = [_serialize_relation(r, text_to_id) for r in relations]
+    trip_edges = [_serialize_triplet(t, text_to_id) for t in triplets]
+    all_edges = rel_edges + trip_edges
+
+    # Attach literal/datatype triplets as properties on their subject node for GraphBuilder
+    entity_props: dict[str, dict[str, Any]] = {n["id"]: dict(n["metadata"]) for n in nodes}
+    for edge in trip_edges:
+        if edge["subject_id"] and not edge["object_id"] and edge.get("object_literal") is not None:
+            entity_props.setdefault(edge["subject_id"], {})[edge["predicate"]] = edge["object_literal"]
+
+    builder = GraphBuilder()
+    kg_input = {
+        "entities": [
+            {"id": n["id"], "name": n["text"], "type": n["label"], "properties": entity_props.get(n["id"], {})}
+            for n in nodes
+        ],
+        "relationships": [
+            {
+                "source": e["subject_id"],
+                "target": e["object_id"],
+                "type": e["predicate"],
+            }
+            for e in all_edges
+            if e.get("predicate") and e.get("subject_id") and e.get("object_id")
+        ],
+    }
+    semantica_graph = builder.build([kg_input])
+
+    validator = GraphValidator()
+    validation = validator.validate(semantica_graph)
+
+    result: dict[str, Any] = {
+        "source_file": source_file,
+        "node_count": len(nodes),
+        "edge_count": len(all_edges),
+        "nodes": nodes,
+        "edges": all_edges,
+        "graph_validation": {
+            "valid": getattr(validation, "valid", True),
+            "errors": getattr(validation, "errors", []) or [],
+            "warnings": getattr(validation, "warnings", []) or [],
+        },
+    }
+
+    if ontology is not None:
+        result["ontology_quality_gate"] = run_quality_gate(
+            ontology, graph_data=semantica_graph
+        )
+        result["shacl_validation"] = validate_graph_shacl(
+            ontology, nodes=nodes, edges=all_edges
+        )
+
+    return result

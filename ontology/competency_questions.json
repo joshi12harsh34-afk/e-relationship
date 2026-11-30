@@ -1,0 +1,22 @@
+[
+  {
+    "question": "Which Equipment belongs to a System?",
+    "category": "engineering",
+    "priority": 1
+  },
+  {
+    "question": "Which Document specifies a System or Equipment?",
+    "category": "engineering",
+    "priority": 1
+  },
+  {
+    "question": "Which Organization is responsible for a Project or Facility?",
+    "category": "procurement",
+    "priority": 1
+  },
+  {
+    "question": "Which Person or Role is associated with an Organization or Document?",
+    "category": "organizational",
+    "priority": 2
+  }
+]
