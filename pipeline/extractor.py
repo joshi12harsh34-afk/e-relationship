@@ -7,7 +7,6 @@ from pathlib import Path
 import re
 from typing import Any
 
-from semantica.deduplication import DuplicateDetector, EntityMerger
 from semantica.semantic_extract import (
     CoreferenceResolver,
     NamedEntityRecognizer,
@@ -17,6 +16,12 @@ from semantica.semantic_extract import (
 
 from .chunker import chunk_document
 from .config import Settings, get_settings
+from .entity_resolution import (
+    MultiStageEntityResolver,
+    build_llm_adjudicator,
+    have_conflicting_tags as _have_conflicting_tags,
+    record_surface_form as _record_surface_form,
+)
 from .ontology_loader import LoadedOntology
 from .provider import register_bedrock_provider
 
@@ -82,10 +87,6 @@ class RawExtractionResult:
 FALLBACK_ENTITY_LABEL = "Other"
 FALLBACK_RELATION_PREDICATE = "otherRelation"
 
-# Matches structured engineering/document tags & codes (e.g. 22-PK-3801, XV-38016, 6746-PIP-022-EC-0001)
-_STRUCTURED_TAG_RE = re.compile(r"\b[A-Za-z0-9]{2,}(?:-[A-Za-z0-9/]+)+\b")
-
-
 # Matches compound multi-entity conjunctions (e.g. "OrgA and OrgB", "A & B")
 _COMPOUND_CONJ_RE = re.compile(r"\s+(?:and|&|/)\s+", re.IGNORECASE)
 
@@ -93,36 +94,6 @@ _COMPOUND_CONJ_RE = re.compile(r"\s+(?:and|&|/)\s+", re.IGNORECASE)
 def _is_compound_conjunction(text: str) -> bool:
     """Return True if text joins multiple entities with 'and', '&', or '/'."""
     return bool(_COMPOUND_CONJ_RE.search(text or ""))
-
-
-def _extract_tags(text: str) -> set[str]:
-    """Return normalized structured alphanumeric tag/code tokens found in text."""
-    return {m.group(0).casefold() for m in _STRUCTURED_TAG_RE.finditer(text or "")}
-
-
-def _have_conflicting_tags(text_a: str, text_b: str) -> bool:
-    """Return True if both texts contain structured tags that differ (must never be merged)."""
-    tags_a = _extract_tags(text_a)
-    tags_b = _extract_tags(text_b)
-    return bool(tags_a and tags_b and tags_a != tags_b)
-
-
-def _record_surface_form(obj: Any, text: str) -> None:
-    """Track an entity's surface form in metadata['surface_forms'] for downstream linking."""
-    cleaned = " ".join(str(text or "").split())
-    if not cleaned:
-        return
-    meta = getattr(obj, "metadata", None)
-    if not isinstance(meta, dict):
-        meta = {}
-        try:
-            obj.metadata = meta
-        except Exception:
-            return
-    forms = list(meta.get("surface_forms") or [])
-    if cleaned not in forms:
-        forms.append(cleaned)
-        meta["surface_forms"] = forms
 
 
 def _set_metadata_field(obj: Any, key: str, value: Any) -> None:
@@ -163,11 +134,14 @@ class OntologyGuidedExtractor:
             merge_strategy="union",
         )
         self.coref_resolver = CoreferenceResolver(method="llm", provider=self.provider)
-        self.duplicate_detector = DuplicateDetector(
-            similarity_threshold=0.9,
-            confidence_threshold=0.75,
+        self.entity_resolver = MultiStageEntityResolver(
+            ontology=self.ontology,
+            llm_adjudicator=build_llm_adjudicator(
+                self.provider,
+                self.model,
+                temperature=self.settings.bedrock_temperature,
+            ),
         )
-        self.entity_merger = EntityMerger(preserve_provenance=True)
         self.relation_extractor = RelationExtractor(
             method="llm",
             relation_types=self.ontology.relation_types,
@@ -614,14 +588,18 @@ class OntologyGuidedExtractor:
             },
         )
 
-        # 3. Deduplication
-        result.entities = self._deduplicate(result.entities, result.warnings)
+        # 3. Multi-stage Entity Resolution (split compound lists, block, veto, adjudicate, reconcile types & merge)
+        result.entities, resolution_report = self.entity_resolver.resolve(
+            result.entities, chunks=chunks
+        )
+        result.warnings.extend(resolution_report.warnings)
         _write_step(
             step_dir,
             "04_deduplicated_entities.json",
             {
                 "entity_count": len(result.entities),
                 "entities": [_dump_entity(e) for e in result.entities],
+                "resolution_report": resolution_report.to_dict(),
                 "warnings": list(result.warnings),
             },
         )

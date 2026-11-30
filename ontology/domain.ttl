@@ -112,7 +112,7 @@
     rdfs:comment "A separately identifiable operational physical asset, machine, vessel, or device." ;
     skos:prefLabel "Equipment"@en ;
     skos:altLabel "Asset"@en, "Machine"@en, "Vessel"@en ;
-    skos:definition "A separately identifiable operational physical asset, tagged machine, vessel, pump, exchanger, or mechanical device."@en .
+    skos:definition "An individual operational physical asset or tagged machine, vessel, pump, blower, cooler, hopper, silo, or heat exchanger (not a multi-equipment package or system)."@en .
 
 :Component a owl:Class ;
     rdfs:label "Component" ;
@@ -126,7 +126,7 @@
     rdfs:comment "An identifiable functional arrangement of connected assets/components acting together." ;
     skos:prefLabel "System"@en ;
     skos:altLabel "Package"@en, "Unit"@en ;
-    skos:definition "An identifiable functional arrangement of connected equipment, piping, and components acting together to perform a process function."@en .
+    skos:definition "A functional arrangement or tagged package/unit grouping multiple connected equipment items, piping, and components acting together to perform a process function."@en .
 
 :PipingLine a owl:Class ;
     rdfs:label "PipingLine" ;

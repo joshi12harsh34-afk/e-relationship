@@ -317,6 +317,63 @@ class OntologyPipelineTests(unittest.TestCase):
         self.assertEqual(graph["edges"][0]["object_id"], "e1")
         self.assertIn("issue_count", graph["graph_validation"])
 
+    def test_multi_stage_entity_resolution_tags_acronyms_orgs_and_vetoes(self) -> None:
+        from pipeline.entity_resolution import MultiStageEntityResolver
+
+        # Stub LLM adjudicator confirming org alias pair
+        def fake_adjudicator(batch: list[dict]) -> list[dict]:
+            out = []
+            for item in batch:
+                names = {item["entity_a"]["name"], item["entity_b"]["name"]}
+                if names == {"Acme", "Acme Industrial Solutions"}:
+                    out.append(
+                        {
+                            "pair_id": item["pair_id"],
+                            "verdict": "same",
+                            "canonical_name": "Acme Industrial Solutions",
+                            "reason": "corporate short name",
+                        }
+                    )
+                else:
+                    out.append({"pair_id": item["pair_id"], "verdict": "different"})
+            return out
+
+        chunks = [
+            "Process flow diagrams (PFD) cover Conveying System 10-PK-1001 and 10-PK-1002.",
+            "Annexure 2.1 and Annexure 2.2 are issued by Acme Industrial Solutions (Acme).",
+        ]
+        entities = [
+            # Compound tag list -> should split into 10-PK-1001 and 10-PK-1002
+            Entity(text="system 10-PK-1001, 10-PK-1002", label="System", start_char=0, end_char=29, confidence=0.95),
+            # Bare tag misclassified as Equipment + titled tag as System -> should merge as System
+            Entity(text="10-PK-1001", label="Equipment", start_char=30, end_char=40, confidence=0.95),
+            Entity(text="Conveying System 10-PK-1001", label="System", start_char=45, end_char=72, confidence=0.95),
+            # Inline acronym pair -> should merge
+            Entity(text="PFD", label="Drawing", start_char=0, end_char=3, confidence=0.95),
+            Entity(text="Process flow diagrams (PFD)", label="Drawing", start_char=0, end_char=27, confidence=0.95),
+            # Non-tag org variants -> should merge via gray-zone LLM adjudicator
+            Entity(text="Acme", label="Organization", start_char=0, end_char=4, confidence=0.95),
+            Entity(text="Acme Industrial Solutions", label="Organization", start_char=0, end_char=25, confidence=0.95),
+            # Conflicting annexure discriminators -> MUST NOT merge (hard veto)
+            Entity(text="Annexure 2.1", label="Document", start_char=0, end_char=12, confidence=0.95),
+            Entity(text="Annexure 2.2", label="Document", start_char=15, end_char=27, confidence=0.95),
+        ]
+
+        resolver = MultiStageEntityResolver(self.ontology, llm_adjudicator=fake_adjudicator)
+        resolved, report = resolver.resolve(entities, chunks=chunks)
+
+        by_text = {e.text: e for e in resolved}
+        self.assertIn("10-PK-1001", by_text)
+        self.assertEqual(by_text["10-PK-1001"].label, "System")
+        self.assertIn("Conveying System 10-PK-1001", by_text["10-PK-1001"].metadata.get("surface_forms", []))
+        self.assertIn("10-PK-1002", by_text)
+        self.assertIn("Acme Industrial Solutions", by_text)
+        self.assertNotIn("Acme", by_text)
+        self.assertIn("Annexure 2.1", by_text)
+        self.assertIn("Annexure 2.2", by_text)
+        self.assertGreaterEqual(report.split_count, 1)
+        self.assertGreaterEqual(len(report.type_conflicts_resolved), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
