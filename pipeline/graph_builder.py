@@ -5,6 +5,11 @@ from typing import Any
 
 from semantica.kg import GraphBuilder, GraphValidator
 
+from .evidence import (
+    build_evidence_index,
+    enrich_edge_endpoint_evidence,
+    ensure_entity_evidence,
+)
 from .ontology_lifecycle import run_quality_gate, validate_graph_shacl
 from .ontology_loader import LoadedOntology
 
@@ -16,14 +21,14 @@ def _serialize_entity(entity: Any, idx: int) -> dict[str, Any]:
             "text": str(entity.get("text") or entity.get("name") or ""),
             "label": str(entity.get("label") or entity.get("type") or "Entity"),
             "confidence": float(entity.get("confidence", 1.0) or 1.0),
-            "metadata": entity.get("metadata") or {},
+            "metadata": dict(entity.get("metadata") or {}),
         }
     return {
         "id": f"e{idx}",
         "text": str(getattr(entity, "text", "") or ""),
         "label": str(getattr(entity, "label", "") or "Entity"),
         "confidence": float(getattr(entity, "confidence", 1.0) or 1.0),
-        "metadata": getattr(entity, "metadata", None) or {},
+        "metadata": dict(getattr(entity, "metadata", None) or {}),
     }
 
 
@@ -40,7 +45,7 @@ def _serialize_relation(rel: Any, text_to_id: dict[str, str]) -> dict[str, Any]:
         "object_id": text_to_id.get(obj_text.casefold(), ""),
         "object": obj_text,
         "confidence": float(getattr(rel, "confidence", 1.0) or 1.0),
-        "metadata": getattr(rel, "metadata", None) or {},
+        "metadata": dict(getattr(rel, "metadata", None) or {}),
     }
 
 
@@ -56,7 +61,7 @@ def _serialize_triplet(triplet: Any, text_to_id: dict[str, str]) -> dict[str, An
         "object_literal": None if obj_text.casefold() in text_to_id else obj_text,
         "object": obj_text,
         "confidence": float(getattr(triplet, "confidence", 1.0) or 1.0),
-        "metadata": getattr(triplet, "metadata", None) or {},
+        "metadata": dict(getattr(triplet, "metadata", None) or {}),
     }
 
 
@@ -105,11 +110,29 @@ def build_knowledge_graph(
     ontology: LoadedOntology | None = None,
 ) -> dict[str, Any]:
     """Build and validate a knowledge graph via GraphBuilder, GraphValidator, and OntologyQualityGate."""
+    # Guarantee per-entity evidence before node serialization.
+    ensure_entity_evidence(entities, source_file=source_file)
     nodes = [_serialize_entity(e, i) for i, e in enumerate(entities)]
+    ensure_entity_evidence(nodes, source_file=source_file)
     text_to_id = _build_text_to_id(nodes)
+    evidence_index = build_evidence_index(nodes)
 
-    rel_edges = [_serialize_relation(r, text_to_id) for r in relations]
-    trip_edges = [_serialize_triplet(t, text_to_id) for t in triplets]
+    rel_edges = [
+        enrich_edge_endpoint_evidence(
+            _serialize_relation(r, text_to_id),
+            evidence_index,
+            source_file=source_file,
+        )
+        for r in relations
+    ]
+    trip_edges = [
+        enrich_edge_endpoint_evidence(
+            _serialize_triplet(t, text_to_id),
+            evidence_index,
+            source_file=source_file,
+        )
+        for t in triplets
+    ]
 
     # Deduplicate combined edges, drop self-loops, and quarantine dangling endpoints
     deduped_edges: dict[tuple[str, str, str, str], dict[str, Any]] = {}

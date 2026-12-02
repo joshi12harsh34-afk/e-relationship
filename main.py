@@ -64,7 +64,7 @@ def process_file(
     )
     print(f"[extract] {path.name} ({len(text)} chars)", flush=True)
 
-    raw = extractor.extract(text, step_dir=step_dir)
+    raw = extractor.extract(text, step_dir=step_dir, source_file=source_rel)
     validated = validate_against_schema(
         entities=raw.entities,
         relations=raw.relations,
@@ -72,6 +72,9 @@ def process_file(
         schema=extractor.ontology.schema,
         datatype_properties=extractor.ontology.datatype_properties,
         min_confidence=min_confidence,
+        chunks=raw.chunks,
+        document_id=source_rel,
+        ontology_dict=extractor.ontology.ontology_dict,
     )
     _write_step(
         step_dir,
@@ -91,6 +94,8 @@ def process_file(
                 "relations": validated.relation_validation,
                 "triplets": validated.triplet_validation,
             },
+            "rejected_count": len(getattr(validated, "rejected", []) or []),
+            "rejected": list(getattr(validated, "rejected", []) or []),
             "warnings": list(validated.warnings),
         },
     )

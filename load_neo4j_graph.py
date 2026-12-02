@@ -106,13 +106,19 @@ def replace_file_graph(session, *, graph_key: str, source_file: str, nodes: list
         if not nid:
             continue
         primary = _neo_label(node.get('label') or 'Entity')
+        meta = node.get('metadata') if isinstance(node.get('metadata'), dict) else {}
+        evidence = meta.get('evidence') if isinstance(meta.get('evidence'), dict) else None
         props = {
             'id': nid,
             'graph_key': graph_key,
             'source_file': source_file,
             'text': str(node.get('text') or ''),
             'label': str(node.get('label') or ''),
-            'subtype': str(node.get('subtype') or ''),
+            'subtype': str(node.get('subtype') or meta.get('subtype') or ''),
+            'evidence_json': json.dumps(evidence, ensure_ascii=False) if evidence else '',
+            'evidence_source_text': str((evidence or {}).get('source_text') or ''),
+            'evidence_start_char': (evidence or {}).get('start_char'),
+            'evidence_end_char': (evidence or {}).get('end_char'),
         }
         # Dynamic primary label + stable ExtractedEntity for cleanup/query.
         cypher = (
@@ -135,13 +141,22 @@ def replace_file_graph(session, *, graph_key: str, source_file: str, nodes: list
         if literal is None and edge.get('object') is not None and not oid:
             literal = edge.get('object')
 
+        meta = edge.get('metadata') if isinstance(edge.get('metadata'), dict) else {}
+        claim_ev = edge.get('evidence') or meta.get('evidence')
+        subj_ev = edge.get('subject_evidence') or meta.get('subject_evidence')
+        obj_ev = edge.get('object_evidence') or meta.get('object_evidence')
         common = {
             'graph_key': graph_key,
             'source_file': source_file,
             'predicate': str(edge.get('predicate') or ''),
             'kind': str(edge.get('kind') or ''),
             'relation_category': str(edge.get('relation_category') or ''),
-            'evidence_status': str(edge.get('evidence_status') or ''),
+            'evidence_status': str(edge.get('evidence_status') or meta.get('evidence_status') or ''),
+            'evidence_json': json.dumps(claim_ev, ensure_ascii=False) if isinstance(claim_ev, dict) else '',
+            'subject_evidence_json': json.dumps(subj_ev, ensure_ascii=False) if isinstance(subj_ev, dict) else '',
+            'object_evidence_json': json.dumps(obj_ev, ensure_ascii=False) if isinstance(obj_ev, dict) else '',
+            'subject_evidence_text': str((subj_ev or {}).get('source_text') or '') if isinstance(subj_ev, dict) else '',
+            'object_evidence_text': str((obj_ev or {}).get('source_text') or '') if isinstance(obj_ev, dict) else '',
         }
 
         if oid:

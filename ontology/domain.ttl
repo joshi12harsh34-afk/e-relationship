@@ -7,10 +7,10 @@
 
 <http://semantica.local/ontology/engineering> a owl:Ontology ;
     rdfs:label "Engineering & Procurement Domain Ontology" ;
-    rdfs:comment "Domain ontology for entity, relationship, and property extraction using Semantica." ;
+    rdfs:comment "Loader-compatible extraction vocabulary for engineering and procurement. Classes and predicates are reusable semantic guidance, not a closed extraction vocabulary. Discover subcategories, predicates, properties and instance hierarchy from source evidence; do not require any fixed category sequence or intermediate level. Existing named domain and range lists are preserved as extraction catalog hints; under standard OWL/RDFS multiple declarations imply intersection, not union. This compatibility profile is not intended for OWL reasoning until those declarations are normalized." ;
     skos:prefLabel "Engineering & Procurement Domain Ontology"@en ;
     skos:definition "A domain ontology defining engineering, industrial, and procurement entity classes, relationships, and scalar attributes for automated knowledge graph extraction."@en ;
-    owl:versionInfo "1.0.0" .
+    owl:versionInfo "1.2.0" .
 
 # =============================================================================
 # Primary Classes (28)
@@ -209,7 +209,7 @@
     rdfs:label "Other" ;
     rdfs:comment "An independently identifiable entity not covered by other primary classes." ;
     skos:prefLabel "Other"@en ;
-    skos:definition "An independently identifiable domain entity not covered by any of the other primary classes."@en .
+    skos:definition "An independently identifiable domain entity not covered by any existing primary class. Use only as a fallback; preserve its meaningful discovered category or subcategory where the extraction pipeline supports it."@en .
 
 # =============================================================================
 # Key Subclasses
@@ -292,15 +292,15 @@
 :hasPackage a owl:ObjectProperty ;
     rdfs:label "hasPackage" ;
     skos:prefLabel "has package"@en ;
-    skos:definition "Links a document to an engineering package or system it covers."@en ;
-    rdfs:domain :Document ;
+    skos:definition "Links a document, project, facility or system to an engineering package or system it explicitly covers or includes; no mandatory package level."@en ;
+    rdfs:domain :Document, :Project, :Facility, :System ;
     rdfs:range :System .
 
 :hasSystem a owl:ObjectProperty ;
     rdfs:label "hasSystem" ;
     skos:prefLabel "has system"@en ;
-    skos:definition "Links a parent system to a constituent system."@en ;
-    rdfs:domain :System ;
+    skos:definition "Links a parent system, facility, project or scope of work to a directly included system, when supported by evidence."@en ;
+    rdfs:domain :System, :Facility, :Project, :ScopeOfWork ;
     rdfs:range :System .
 
 :hasSubsystem a owl:ObjectProperty ;
@@ -314,8 +314,8 @@
     rdfs:label "hasEquipment" ;
     skos:prefLabel "has equipment"@en ;
     skos:altLabel "includesEquipment"@en, "containsEquipment"@en ;
-    skos:definition "Links a system, facility, or package to an equipment asset belonging to it."@en ;
-    rdfs:domain :System, :Facility ;
+    skos:definition "Links a system, facility, package or scope of work to equipment directly included in it. Standalone equipment is allowed without an intermediate system or package."@en ;
+    rdfs:domain :System, :Facility, :ScopeOfWork ;
     rdfs:range :Equipment .
 
 :hasComponent a owl:ObjectProperty ;
@@ -460,7 +460,7 @@
     rdfs:label "otherRelation" ;
     skos:prefLabel "other relation"@en ;
     skos:altLabel "Other"@en, "other_relation"@en, "relatedTo"@en ;
-    skos:definition "Catch-all fallback relationship linking two entities when no more specific ontology predicate applies."@en ;
+    skos:definition "Fallback relationship when no existing predicate applies. Preserve the evidence-backed specific predicate as a candidate where the extraction pipeline supports it."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range owl:Thing .
 
@@ -492,7 +492,7 @@
     rdfs:label "partOf" ;
     skos:prefLabel "part of"@en ;
     skos:altLabel "belongsTo"@en, "includedIn"@en ;
-    skos:definition "Links a constituent entity to the larger whole or assembly of which it is a part."@en ;
+    skos:definition "Links a constituent entity to its larger whole or assembly when supported by evidence. Supports arbitrary nesting and skipped hierarchy levels. Distinct from class inheritance and general association."@en ;
     rdfs:domain owl:Thing ;
     rdfs:range owl:Thing .
 
@@ -946,21 +946,21 @@
     skos:definition "Links an award, organization, or project to the associated contract."@en .
 
 :hasPaymentTerm a owl:ObjectProperty ;
-    rdfs:domain :ProcurementArtifact ;
+    rdfs:domain :ProcurementArtifact, :Contract ;
     rdfs:range :PaymentTerm ;
     rdfs:label "hasPaymentTerm" ;
     skos:prefLabel "has payment term"@en ;
     skos:definition "Links a procurement artifact or contract to its payment terms."@en .
 
 :hasPenaltyClause a owl:ObjectProperty ;
-    rdfs:domain :ProcurementArtifact ;
+    rdfs:domain :ProcurementArtifact, :Contract ;
     rdfs:range :PenaltyClause ;
     rdfs:label "hasPenaltyClause" ;
     skos:prefLabel "has penalty clause"@en ;
     skos:definition "Links a procurement artifact or contract to a penalty provision."@en .
 
 :hasWarrantyRequirement a owl:ObjectProperty ;
-    rdfs:domain :ProcurementArtifact ;
+    rdfs:domain :ProcurementArtifact, :Contract ;
     rdfs:range :WarrantyRequirement ;
     rdfs:label "hasWarrantyRequirement" ;
     skos:prefLabel "has warranty requirement"@en ;
@@ -1162,3 +1162,16 @@
     rdfs:label "hasDescription" ;
     skos:prefLabel "has description"@en ;
     skos:definition "A concise textual description or summary of an entity, asset, or requirement."@en .
+
+
+# =============================================================================
+# Extraction contract (documentation; requires pipeline support to enforce)
+# - Broad classes are seed concepts; specialized classes are optional reusable terms.
+# - Predict subcategories independently from source meaning, not fixed lookup tables.
+# - Prefer existing predicates where meaning matches; preserve novel candidates.
+# - Build hierarchy from evidence-backed instance edges, not rdfs:subClassOf.
+# - Do not manufacture missing levels; allow standalone entities and variable depth.
+# - Validate containment cycles, evidence, and candidate concept normalization.
+# - No new selectable classes or predicates relative to v1.0.0.
+# - Multiple named domain/range declarations are legacy loader hints, not OWL unions.
+# =============================================================================

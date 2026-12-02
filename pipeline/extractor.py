@@ -22,6 +22,7 @@ from .entity_resolution import (
     have_conflicting_tags as _have_conflicting_tags,
     record_surface_form as _record_surface_form,
 )
+from .evidence import attach_endpoint_evidence_to_extractions
 from .ontology_loader import LoadedOntology
 from .provider import register_bedrock_provider
 
@@ -45,23 +46,39 @@ def _dump_entity(entity: Any) -> dict[str, Any]:
 def _dump_relation(rel: Any) -> dict[str, Any]:
     subj = getattr(rel, "subject", None)
     obj = getattr(rel, "object", None)
-    return {
+    meta = dict(getattr(rel, "metadata", None) or {})
+    out = {
         "subject": str(getattr(subj, "text", subj) or ""),
         "predicate": str(getattr(rel, "predicate", "") or ""),
         "object": str(getattr(obj, "text", obj) or ""),
         "confidence": float(getattr(rel, "confidence", 1.0) or 1.0),
-        "metadata": getattr(rel, "metadata", None) or {},
+        "metadata": meta,
     }
+    if meta.get("subject_evidence") is not None:
+        out["subject_evidence"] = meta["subject_evidence"]
+    if meta.get("object_evidence") is not None:
+        out["object_evidence"] = meta["object_evidence"]
+    if meta.get("evidence") is not None:
+        out["evidence"] = meta["evidence"]
+    return out
 
 
 def _dump_triplet(triplet: Any) -> dict[str, Any]:
-    return {
+    meta = dict(getattr(triplet, "metadata", None) or {})
+    out = {
         "subject": str(getattr(triplet, "subject", "") or ""),
         "predicate": str(getattr(triplet, "predicate", "") or ""),
         "object": str(getattr(triplet, "object", "") or ""),
         "confidence": float(getattr(triplet, "confidence", 1.0) or 1.0),
-        "metadata": getattr(triplet, "metadata", None) or {},
+        "metadata": meta,
     }
+    if meta.get("subject_evidence") is not None:
+        out["subject_evidence"] = meta["subject_evidence"]
+    if meta.get("object_evidence") is not None:
+        out["object_evidence"] = meta["object_evidence"]
+    if meta.get("evidence") is not None:
+        out["evidence"] = meta["evidence"]
+    return out
 
 
 def _write_step(step_dir: Path | None, filename: str, payload: dict[str, Any]) -> None:
@@ -81,6 +98,8 @@ class RawExtractionResult:
     entities: list[Any] = field(default_factory=list)
     relations: list[Any] = field(default_factory=list)
     triplets: list[Any] = field(default_factory=list)
+    chunks: list[str] = field(default_factory=list)
+    source_file: str = ""
     warnings: list[str] = field(default_factory=list)
 
 
@@ -512,13 +531,20 @@ class OntologyGuidedExtractor:
                 _set_metadata_field(triplet, "out_of_vocabulary", True)
         return triplets
 
-    def extract(self, text: str, *, step_dir: Path | None = None) -> RawExtractionResult:
-        result = RawExtractionResult()
+    def extract(
+        self,
+        text: str,
+        *,
+        step_dir: Path | None = None,
+        source_file: str = "",
+    ) -> RawExtractionResult:
+        result = RawExtractionResult(source_file=source_file)
         chunks = chunk_document(
             text,
             chunk_size=self.settings.extraction_chunk_chars,
             chunk_overlap=self.settings.extraction_chunk_overlap,
         )
+        result.chunks = list(chunks)
         _write_step(
             step_dir,
             "01_chunks.json",
@@ -655,6 +681,12 @@ class OntologyGuidedExtractor:
         result.triplets = self._normalize_triplets(
             result.triplets,
             applied_predicate_aliases=applied_predicate_aliases,
+        )
+        attach_endpoint_evidence_to_extractions(
+            entities=result.entities,
+            relations=result.relations,
+            triplets=result.triplets,
+            source_file=source_file,
         )
 
         _write_step(
