@@ -23,9 +23,13 @@ class Settings(BaseSettings):
     bedrock_max_tokens: int = 4096
     bedrock_temperature: float = 0.0
     llm_max_retries: int = 3
+    llm_provider: str = "bedrock"
+    ollama_base_url: str = "http://localhost:11434"
+    ollama_model: str = "gemma3:latest"
     min_extraction_confidence: float = 0.35
     extraction_chunk_chars: int = 12000
     extraction_chunk_overlap: int = 400
+    shacl_quality_tier: str = "standard"  # basic | standard | strict
 
     @property
     def region(self) -> str:

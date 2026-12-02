@@ -22,7 +22,11 @@ from pipeline.ontology_lifecycle import (
     run_quality_gate,
 )
 from pipeline.ontology_loader import load_domain_ontology
-from pipeline.validator import validate_against_schema
+from pipeline.validator import (
+    bind_evidence_to_chunks,
+    build_source_chunks,
+    validate_against_schema,
+)
 
 
 class OntologyPipelineTests(unittest.TestCase):
@@ -105,6 +109,136 @@ class OntologyPipelineTests(unittest.TestCase):
         self.assertEqual(kept_labels, ["System", "Equipment"])
         self.assertEqual(len(validated.relations), 1)
         self.assertEqual(validated.relations[0].predicate, "hasEquipment")
+
+    def test_evidence_binding_disambiguates_repeated_mentions_via_offsets(self) -> None:
+        doc = (
+            "Intro mentions 22-PK-3801 early. "
+            "Later details: unit 22-PK-3801 operates at site."
+        )
+        first = doc.find("22-PK-3801")
+        second = doc.find("22-PK-3801", first + 1)
+        self.assertNotEqual(first, -1)
+        self.assertNotEqual(second, -1)
+        self.assertNotEqual(first, second)
+
+        ent_first = Entity(
+            text="22-PK-3801",
+            label="Equipment",
+            start_char=first,
+            end_char=first + len("22-PK-3801"),
+            confidence=0.95,
+            metadata={
+                "evidence": {
+                    "source_text": "22-PK-3801",
+                    "source_file": "inputs/sample.md",
+                    "start_char": first,
+                    "end_char": first + len("22-PK-3801"),
+                }
+            },
+        )
+        ent_second = Entity(
+            text="22-PK-3801",
+            label="Equipment",
+            start_char=second,
+            end_char=second + len("22-PK-3801"),
+            confidence=0.95,
+            metadata={
+                "evidence": {
+                    "source_text": "22-PK-3801",
+                    "source_file": "inputs/sample.md",
+                    "start_char": second,
+                    "end_char": second + len("22-PK-3801"),
+                }
+            },
+        )
+        chunks = build_source_chunks([doc], document_id="inputs/sample.md")
+        bind_evidence_to_chunks([ent_first, ent_second], chunks, kind="entity")
+
+        self.assertEqual(ent_first.metadata["evidence"]["chunk_id"], "c0")
+        self.assertEqual(ent_first.metadata["evidence"]["start"], first)
+        self.assertEqual(ent_second.metadata["evidence"]["chunk_id"], "c0")
+        self.assertEqual(ent_second.metadata["evidence"]["start"], second)
+
+        # Distinct local ids so both can be admitted despite same surface text.
+        validated = validate_against_schema(
+            entities=[ent_first, ent_second],
+            relations=[],
+            triplets=[],
+            schema=self.ontology.schema,
+            min_confidence=0.35,
+            chunks=[doc],
+            document_id="inputs/sample.md",
+            ontology_dict=self.ontology.ontology_dict,
+            entity_id=lambda e: f"id:{getattr(e, 'start_char', id(e))}",
+        )
+        self.assertEqual(len(validated.entities), 2)
+        self.assertFalse(
+            any(r["kind"] == "entity" for r in validated.rejected),
+            msg=validated.rejected,
+        )
+
+    def test_evidence_binding_uses_context_when_offsets_invalid(self) -> None:
+        doc = (
+            "Alpha section discusses TAG-100 near pumps. "
+            "Beta section discusses TAG-100 near compressors."
+        )
+        first = doc.find("TAG-100")
+        second = doc.find("TAG-100", first + 1)
+        ent = Entity(
+            text="TAG-100",
+            label="Equipment",
+            start_char=9999,  # intentionally wrong / unverifiable
+            end_char=10006,
+            confidence=0.95,
+            metadata={
+                "context_snippet": "Beta section discusses TAG-100 near compressors",
+                "evidence": {
+                    "source_text": "TAG-100",
+                    "source_file": "inputs/sample.md",
+                    "start_char": 9999,
+                    "end_char": 10006,
+                },
+            },
+        )
+        chunks = build_source_chunks([doc], document_id="inputs/sample.md")
+        bind_evidence_to_chunks([ent], chunks, kind="entity")
+        self.assertEqual(ent.metadata["evidence"]["chunk_id"], "c0")
+        self.assertEqual(ent.metadata["evidence"]["start"], second)
+
+    def test_evidence_binding_rejects_genuinely_unresolved_evidence(self) -> None:
+        doc = "Plant has TAG-100 and later TAG-100 again without unique cues."
+        ent = Entity(
+            text="TAG-100",
+            label="Equipment",
+            start_char=None,
+            end_char=None,
+            confidence=0.95,
+            metadata={"evidence": {"source_text": "TAG-100", "source_file": "inputs/sample.md"}},
+        )
+        missing = Entity(
+            text="NOT-IN-DOC",
+            label="Equipment",
+            start_char=0,
+            end_char=10,
+            confidence=0.95,
+            metadata={"evidence": {"source_text": "NOT-IN-DOC", "source_file": "inputs/sample.md"}},
+        )
+        validated = validate_against_schema(
+            entities=[ent, missing],
+            relations=[],
+            triplets=[],
+            schema=self.ontology.schema,
+            min_confidence=0.35,
+            chunks=[doc],
+            document_id="inputs/sample.md",
+            ontology_dict=self.ontology.ontology_dict,
+        )
+        self.assertEqual(len(validated.entities), 0)
+        entity_rejects = [r for r in validated.rejected if r["kind"] == "entity"]
+        self.assertEqual(len(entity_rejects), 2)
+        self.assertTrue(
+            all("Unknown source chunk or empty quote" in str(r["reason"]) for r in entity_rejects)
+        )
 
     def test_build_knowledge_graph_with_ontology_quality_gate(self) -> None:
         sys_ent = Entity(text="22-PK-3801", label="System", start_char=0, end_char=10, confidence=0.9)
@@ -218,6 +352,38 @@ class OntologyPipelineTests(unittest.TestCase):
         ]
         self.assertEqual(missing_dr, [])
 
+    def test_unionof_domains_and_naming_properties(self) -> None:
+        """owl:unionOf domains resolve; hasProject/hasType/hasTitle/hasName stay distinct."""
+        # No blank-node local names leaked into concepts.
+        self.assertEqual(
+            [c for c in self.ontology.entity_types if c.startswith("n") and len(c) > 12],
+            [],
+        )
+
+        has_project = self.ontology.schema.predicates["hasProject"]
+        self.assertIn("Organization", has_project.domain)
+        self.assertIn("Bidder", has_project.domain)  # subclass inheritance
+        self.assertEqual(set(has_project.range), {"Project"})
+
+        # Multi-class object property via owl:unionOf
+        pkg_dom = set(self.ontology.schema.predicates["hasPackage"].domain)
+        self.assertTrue({"Document", "Project", "Facility", "System"} <= pkg_dom)
+
+        title = self.ontology.datatype_properties["hasTitle"]
+        name = self.ontology.datatype_properties["hasName"]
+        typ = self.ontology.datatype_properties["hasType"]
+        self.assertIn("Document", title.domain)
+        self.assertIn("Project", title.domain)
+        self.assertNotIn("Organization", title.domain)
+        self.assertIn("Organization", name.domain)
+        self.assertIn("Bidder", name.domain)
+        self.assertIn("Tender", typ.domain)
+        self.assertEqual(self.ontology.normalize_predicate("displayName"), "hasName")
+        self.assertEqual(
+            self.ontology.compact_signatures["hasTitle"][0],
+            ["Document", "ProcurementArtifact", "Project"],
+        )
+
     def test_subclass_aware_validation_and_alias_normalization(self) -> None:
         self.assertEqual(self.ontology.normalize_entity_label("Client"), "Organization")
         self.assertEqual(self.ontology.normalize_entity_label("DocumentID"), "Document")
@@ -251,10 +417,38 @@ class OntologyPipelineTests(unittest.TestCase):
             chunks=[doc],
             document_id="inputs/sample.md",
             ontology_dict=self.ontology.ontology_dict,
+            ontology=self.ontology,
         )
         self.assertEqual(len(validated.relations), 2)
         self.assertEqual(len(validated.triplets), 1)
         self.assertEqual(validated.triplets[0].subject, "22-K-3904")
+
+    def test_shacl_shapes_cached_and_validate_graph(self) -> None:
+        from pipeline.ontology_lifecycle import export_shacl_shapes, validate_graph_shacl
+
+        self.assertTrue(self.ontology.shacl_ttl)
+        self.assertEqual(self.ontology.shacl_quality_tier, "standard")
+        self.assertIn("sh:NodeShape", self.ontology.shacl_ttl)
+        report = validate_graph_shacl(
+            self.ontology,
+            nodes=[
+                {"id": "org1", "text": "Acme", "label": "Organization"},
+                {"id": "proj1", "text": "Proj A", "label": "Project"},
+            ],
+            edges=[
+                {
+                    "subject_id": "org1",
+                    "predicate": "hasProject",
+                    "object_id": "proj1",
+                }
+            ],
+        )
+        self.assertFalse(report.get("skipped"))
+        self.assertEqual(report.get("quality_tier"), "standard")
+        self.assertTrue(report.get("conforms"))
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = export_shacl_shapes(self.ontology, Path(tmp) / "shapes.ttl")
+            self.assertGreater(dest.stat().st_size, 0)
 
     def test_strip_repeated_page_headers(self) -> None:
         from pipeline.chunker import strip_repeated_page_headers, strip_toc_entries

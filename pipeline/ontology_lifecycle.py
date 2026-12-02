@@ -59,8 +59,9 @@ def validate_graph_shacl(
     *,
     nodes: list[dict[str, Any]],
     edges: list[dict[str, Any]],
+    quality_tier: str | None = None,
 ) -> dict[str, Any]:
-    """Validate an extracted knowledge graph against SHACL shapes derived from the ontology."""
+    """Validate a node/edge graph against SHACL shapes from domain.ttl (cached when tier matches)."""
     base_ns = Namespace(_ontology_base_namespace(ontology))
     data_graph = Graph()
     data_graph.bind("", base_ns)
@@ -92,12 +93,19 @@ def validate_graph_shacl(
         elif edge.get("object_literal") is not None:
             data_graph.add((subj_uri, pred_uri, Literal(str(edge["object_literal"]))))
 
+    tier = (quality_tier or ontology.shacl_quality_tier or "standard").casefold()
     try:
-        report = ontology.engine.validate_graph(
-            data_graph,
-            ontology=ontology.ontology_dict,
-            explain=True,
-        )
+        if ontology.shacl_ttl and tier == ontology.shacl_quality_tier:
+            report = ontology.engine.validate_graph(
+                data_graph, shacl=ontology.shacl_ttl, explain=True
+            )
+        else:
+            report = ontology.engine.validate_graph(
+                data_graph,
+                ontology=ontology.ontology_dict,
+                explain=True,
+                quality_tier=tier,
+            )
     except ImportError as exc:
         return {
             "conforms": True,
@@ -105,12 +113,13 @@ def validate_graph_shacl(
             "reason": str(exc),
             "violation_count": 0,
             "violations": [],
+            "quality_tier": tier,
         }
 
     violations = [
         {
             "focus_node": getattr(v, "focus_node", None),
-            "path": getattr(v, "path", None),
+            "path": getattr(v, "result_path", None) or getattr(v, "path", None),
             "message": getattr(v, "message", None),
             "severity": getattr(v, "severity", None),
             "explanation": getattr(v, "explanation", None),
@@ -122,6 +131,7 @@ def validate_graph_shacl(
         "skipped": False,
         "violation_count": len(violations),
         "violations": violations,
+        "quality_tier": tier,
     }
 
 
@@ -204,12 +214,22 @@ def run_quality_gate(
     return report.to_dict()
 
 
-def export_shacl_shapes(ontology: LoadedOntology, dest_path: Path) -> Path:
+def export_shacl_shapes(
+    ontology: LoadedOntology,
+    dest_path: Path,
+    *,
+    quality_tier: str | None = None,
+) -> Path:
     """Generate and write SHACL shapes from the loaded ontology using OntologyEngine."""
     dest = Path(dest_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
-    shacl_ttl = ontology.engine.to_shacl(ontology.ontology_dict)
-    dest.write_text(shacl_ttl, encoding="utf-8")
+    tier = (quality_tier or ontology.shacl_quality_tier or "standard").casefold()
+    if ontology.shacl_ttl and tier == ontology.shacl_quality_tier:
+        dest.write_text(ontology.shacl_ttl, encoding="utf-8")
+    else:
+        ontology.engine.export_shacl(
+            ontology.ontology_dict, dest, quality_tier=tier
+        )
     return dest
 
 

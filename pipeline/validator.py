@@ -310,10 +310,13 @@ def _quote_from_item(item: Any, *, fallback: str = "") -> str:
     return str(text or fallback or "").strip()
 
 
-def _locate_in_chunks(quote: str, chunks: Mapping[str, SourceChunk]) -> tuple[str, int] | None:
-    if not quote:
-        return None
+def _collect_quote_matches(
+    quote: str, chunks: Mapping[str, SourceChunk]
+) -> list[tuple[str, int]]:
+    """Return all (chunk_id, start) positions where quote occurs exactly."""
     matches: list[tuple[str, int]] = []
+    if not quote:
+        return matches
     for cid, chunk in chunks.items():
         start = 0
         while True:
@@ -322,27 +325,144 @@ def _locate_in_chunks(quote: str, chunks: Mapping[str, SourceChunk]) -> tuple[st
                 break
             matches.append((cid, pos))
             start = pos + 1
+    return matches
+
+
+def _offset_verified_location(
+    quote: str,
+    chunks: Mapping[str, SourceChunk],
+    *,
+    start: int | None,
+    end: int | None,
+) -> tuple[str, int] | None:
+    """Resolve a quote using verified start/end offsets when present."""
+    if not quote or type(start) is not int or start < 0:
+        return None
+    expected_end = start + len(quote)
+    if type(end) is int and end != expected_end:
+        return None
+    hits: list[tuple[str, int]] = []
+    for cid, chunk in chunks.items():
+        if start + len(quote) > len(chunk.text):
+            continue
+        if chunk.text[start : start + len(quote)] == quote:
+            hits.append((cid, start))
+    if len(hits) == 1:
+        return hits[0]
+    return None
+
+
+def _context_disambiguate(
+    quote: str,
+    matches: list[tuple[str, int]],
+    chunks: Mapping[str, SourceChunk],
+    context: str,
+) -> tuple[str, int] | None:
+    """Pick a unique match whose local window best overlaps the context snippet."""
+    ctx = " ".join(str(context or "").split()).casefold()
+    if not ctx or len(matches) < 2:
+        return None
+    # Prefer distinctive tokens from the provided context.
+    tokens = [t for t in ctx.split() if len(t) >= 3]
+    if not tokens:
+        return None
+    # Keep the window local so nearby repeated mentions don't share the same neighborhood.
+    window = 48
+    scored: list[tuple[int, int, str, int]] = []
+    for cid, pos in matches:
+        chunk = chunks[cid]
+        left = max(0, pos - window)
+        right = min(len(chunk.text), pos + len(quote) + window)
+        local = chunk.text[left:right].casefold()
+        token_score = sum(1 for t in tokens if t in local)
+        # Bonus when the normalized context snippet itself sits near this occurrence.
+        snippet_bonus = 1 if ctx in local or local in ctx else 0
+        scored.append((token_score + snippet_bonus, snippet_bonus, cid, pos))
+    scored.sort(reverse=True)
+    best = scored[0]
+    # Require a clear unique winner that actually overlaps context.
+    if best[0] <= 0:
+        return None
+    if len(scored) > 1 and scored[1][0] == best[0]:
+        return None
+    return best[2], best[3]
+
+
+def _locate_in_chunks(
+    quote: str,
+    chunks: Mapping[str, SourceChunk],
+    *,
+    start: int | None = None,
+    end: int | None = None,
+    context: str | None = None,
+) -> tuple[str, int] | None:
+    """Locate quote in source chunks; disambiguate repeats via offsets then context."""
+    if not quote:
+        return None
+
+    # 1) Prefer explicit verified offsets (handles repeated mentions).
+    offset_hit = _offset_verified_location(quote, chunks, start=start, end=end)
+    if offset_hit is not None:
+        return offset_hit
+
+    matches = _collect_quote_matches(quote, chunks)
     if len(matches) == 1:
         return matches[0]
-    if not matches:
-        needle = quote.casefold()
-        cf_matches: list[tuple[str, int]] = []
-        for cid, chunk in chunks.items():
-            low = chunk.text.casefold()
-            pos = low.find(needle)
-            if pos >= 0 and low.find(needle, pos + 1) < 0:
-                if chunk.text[pos : pos + len(quote)].casefold() == needle:
-                    cf_matches.append((cid, pos))
-        if len(cf_matches) == 1:
-            return cf_matches[0]
+    if len(matches) > 1:
+        # 2) Offsets may be chunk-relative among multiple occurrences in one chunk.
+        if type(start) is int:
+            exact = [(cid, pos) for cid, pos in matches if pos == start]
+            if len(exact) == 1:
+                cid, pos = exact[0]
+                if chunks[cid].text[pos : pos + len(quote)] == quote:
+                    return exact[0]
+        # 3) Surrounding context disambiguation.
+        ctx_hit = _context_disambiguate(quote, matches, chunks, context or "")
+        if ctx_hit is not None:
+            return ctx_hit
         return None
-    by_chunk: dict[str, list[int]] = {}
-    for cid, pos in matches:
-        by_chunk.setdefault(cid, []).append(pos)
-    unique = [(cid, poses[0]) for cid, poses in by_chunk.items() if len(poses) == 1]
-    if len(unique) == 1:
-        return unique[0]
+
+    # No exact match: try a unique casefold hit (ASCII-safe length alignment).
+    needle = quote.casefold()
+    cf_matches: list[tuple[str, int]] = []
+    for cid, chunk in chunks.items():
+        low = chunk.text.casefold()
+        pos = 0
+        while True:
+            found = low.find(needle, pos)
+            if found < 0:
+                break
+            if chunk.text[found : found + len(quote)].casefold() == needle:
+                cf_matches.append((cid, found))
+            pos = found + 1
+    if len(cf_matches) == 1:
+        return cf_matches[0]
+    if len(cf_matches) > 1:
+        if type(start) is int:
+            exact = [m for m in cf_matches if m[1] == start]
+            if len(exact) == 1:
+                return exact[0]
+        return _context_disambiguate(quote, cf_matches, chunks, context or "")
     return None
+
+
+def _evidence_offset_hints(item: Any, existing: Mapping[str, Any]) -> tuple[int | None, int | None]:
+    """Read start/end hints from evidence metadata or the extraction object itself."""
+    start = existing.get("start", existing.get("start_char"))
+    end = existing.get("end", existing.get("end_char"))
+    if start is None:
+        start = getattr(item, "start_char", None)
+        if start is None and isinstance(item, dict):
+            start = item.get("start_char")
+    if end is None:
+        end = getattr(item, "end_char", None)
+        if end is None and isinstance(item, dict):
+            end = item.get("end_char")
+    if type(start) is not int:
+        start = None
+    if type(end) is not int:
+        end = None
+    return start, end
 
 
 def bind_evidence_to_chunks(
@@ -374,14 +494,21 @@ def bind_evidence_to_chunks(
         if not quote:
             continue
 
-        located = _locate_in_chunks(quote, chunks)
+        start_hint, end_hint = _evidence_offset_hints(item, existing if isinstance(existing, dict) else {})
+        context_hint = str(meta.get("context_snippet") or existing.get("context_snippet") or "")
+
+        located = _locate_in_chunks(
+            quote, chunks, start=start_hint, end=end_hint, context=context_hint
+        )
         if located is None and kind == "entity":
             surfaces = _as_meta(item).get("surface_forms") or []
             for candidate in [quote, *surfaces]:
                 cand = str(candidate or "").strip()
                 if not cand:
                     continue
-                located = _locate_in_chunks(cand, chunks)
+                located = _locate_in_chunks(
+                    cand, chunks, start=start_hint, end=end_hint, context=context_hint
+                )
                 if located is not None:
                     quote = chunks[located[0]].text[located[1] : located[1] + len(cand)]
                     break
@@ -390,7 +517,9 @@ def bind_evidence_to_chunks(
             if kind == "relation":
                 subj_obj = getattr(item, "subject", None)
                 subj = str(getattr(subj_obj, "text", subj_obj) or "").strip()
-            located = _locate_in_chunks(subj, chunks)
+            located = _locate_in_chunks(
+                subj, chunks, start=start_hint, end=end_hint, context=context_hint
+            )
             if located is not None:
                 quote = chunks[located[0]].text[located[1] : located[1] + len(subj)]
 
@@ -420,6 +549,87 @@ def bind_evidence_to_chunks(
         }
 
 
+def _apply_shacl_ontology_gate(result: ValidatedExtraction, ontology: Any) -> None:
+    """Fail-closed domain/range/datatype/cardinality via Semantica SHACL on accepted claims."""
+    import re
+
+    from .ontology_lifecycle import validate_graph_shacl
+
+    if ontology is None or not result.entities:
+        return
+
+    def _safe(value: str) -> str:
+        return re.sub(r"[^A-Za-z0-9_.-]+", "_", (value or "").strip()).strip("_") or "entity"
+
+    def _pred(item: Any) -> str:
+        return _text(getattr(item, "predicate", "") or _get(item, "predicate"))
+
+    nodes = [
+        {
+            "id": result.entity_ids[id(e)],
+            "text": _text(_get(e, "text")),
+            "label": _text(_get(e, "label")),
+        }
+        for e in result.entities
+        if id(e) in result.entity_ids
+    ]
+    edges: list[dict[str, Any]] = []
+    for item in result.relations:
+        sid, oid = result.resolved_endpoints.get(id(item), (None, None))
+        if sid and oid:
+            edges.append(
+                {"subject_id": sid, "predicate": _pred(item), "object_id": oid}
+            )
+    for item in result.triplets:
+        sid, oid = result.resolved_endpoints.get(id(item), (None, None))
+        if not sid:
+            continue
+        edges.append(
+            {
+                "subject_id": sid,
+                "predicate": _pred(item),
+                "object_id": oid or "",
+                "object_literal": None if oid else _get(item, "object"),
+            }
+        )
+
+    report = validate_graph_shacl(ontology, nodes=nodes, edges=edges)
+    tier = report.get("quality_tier", getattr(ontology, "shacl_quality_tier", "standard"))
+    if report.get("skipped") or report.get("conforms", True):
+        return
+
+    bad: set[tuple[str, str]] = set()
+    reasons: list[str] = []
+    for v in report.get("violations") or []:
+        focus = _safe(str(v.get("focus_node") or "").rsplit("#", 1)[-1].rsplit("/", 1)[-1])
+        path = str(v.get("path") or "").rsplit("#", 1)[-1].rsplit("/", 1)[-1]
+        bad.add((focus, path or ""))
+        reasons.append(str(v.get("explanation") or v.get("message") or "SHACL violation"))
+
+    def _keep(kind: str, items: list[Any]) -> list[Any]:
+        kept: list[Any] = []
+        for item in items:
+            sid, _oid = result.resolved_endpoints.get(id(item), (None, None))
+            key = (_safe(str(sid or "")), _pred(item))
+            if key in bad or (key[0], "") in bad:
+                result.rejected.append(
+                    {
+                        "kind": kind,
+                        "item": item,
+                        "reason": f"SHACL: {reasons[0] if reasons else 'ontology constraint failed'}",
+                    }
+                )
+            else:
+                kept.append(item)
+        return kept
+
+    result.relations = _keep("relation", result.relations)
+    result.triplets = _keep("triplet", result.triplets)
+    result.warnings.append(
+        f"SHACL ontology gate ({tier}): {report.get('violation_count', 0)} violation(s)"
+    )
+
+
 def _validate_strict(
     *,
     entities: list[Any],
@@ -440,6 +650,7 @@ def _validate_strict(
     entity_id: Callable[[Any], str] | None = None,
     existing_hierarchy_edges: list[tuple[str, str]] | None = None,
     literal_validator: Callable[[Any, Any], bool] | None = None,
+    ontology: Any | None = None,
 ) -> ValidatedExtraction:
     """Core admission rules. Missing verification fails closed."""
     if not isfinite(min_confidence) or not 0 <= min_confidence <= 1:
@@ -502,6 +713,8 @@ def _validate_strict(
         return found
 
     def compatible(label: str, allowed: Any) -> bool:
+        # Domain check stays in Python: Semantica SHACL attaches property shapes to
+        # domain classes but does not forbid the property on other classes unless strict/closed.
         if not allowed:
             return True
         allowed = {allowed} if isinstance(allowed, str) else set(allowed)
@@ -717,6 +930,8 @@ def _validate_strict(
             except Exception as exc:
                 reject(kind, item, str(exc))
 
+    _apply_shacl_ontology_gate(result, ontology)
+
     for kind, original, accepted, report in [
         ("entity", entities, result.entities, result.entity_validation),
         ("relation", relations, result.relations, result.relation_validation),
@@ -750,6 +965,7 @@ def validate_against_schema(
     semantic_verifier: Callable[..., SemanticDecision] | None = None,
     class_parents: Mapping[str, set[str]] | None = None,
     ontology_dict: Mapping[str, Any] | None = None,
+    ontology: Any | None = None,
     literal_validator: Callable[[Any, Any], bool] | None = None,
     entity_id: Callable[[Any], str] | None = None,
     existing_hierarchy_edges: list[tuple[str, str]] | None = None,
@@ -769,7 +985,9 @@ def validate_against_schema(
 
     parents = class_parents
     if parents is None:
-        parents = class_parents_from_ontology(ontology_dict)
+        parents = class_parents_from_ontology(
+            ontology_dict or getattr(ontology, "ontology_dict", None)
+        )
 
     return _validate_strict(
         entities=entities,
@@ -788,6 +1006,7 @@ def validate_against_schema(
         existing_hierarchy_edges=existing_hierarchy_edges,
         literal_validator=literal_validator
         or (default_literal_validator if chunk_map else None),
+        ontology=ontology,
     )
 
 

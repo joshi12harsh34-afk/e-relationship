@@ -135,15 +135,24 @@ class OntologyGuidedExtractor:
         ontology: LoadedOntology,
         *,
         settings: Settings | None = None,
-        provider: str = "bedrock",
+        provider: str | None = None,
     ):
         self.ontology = ontology
         self.settings = settings or get_settings()
-        self.provider = provider
-        self.model = self.settings.bedrock_model_id
+        self.provider = (provider or self.settings.llm_provider or "bedrock").strip().casefold()
+        self.model = (
+            self.settings.ollama_model
+            if self.provider == "ollama"
+            else self.settings.bedrock_model_id
+        )
 
         if self.provider == "bedrock":
             register_bedrock_provider()
+        elif self.provider == "ollama":
+            import os
+
+            os.environ.setdefault("OLLAMA_BASE_URL", self.settings.ollama_base_url)
+            os.environ.setdefault("OLLAMA_HOST", self.settings.ollama_base_url)
 
         self.ner = NamedEntityRecognizer(
             methods=["llm"],

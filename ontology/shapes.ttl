@@ -1,0 +1,341 @@
+@prefix ex: <http://semantica.local/ontology/engineering#> .
+@prefix owl: <http://www.w3.org/2002/07/owl#> .
+@prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
+@prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
+@prefix sh: <http://www.w3.org/ns/shacl#> .
+@prefix xsd: <http://www.w3.org/2001/XMLSchema#> .
+
+<https://semantica.dev/shapes/shapes> a owl:Ontology .
+
+<https://semantica.dev/shapes/PersonShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Person> ;
+    sh:name "Person" ;
+    sh:description "An identifiable individual human." .
+
+<https://semantica.dev/shapes/OrganizationShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Organization> ;
+    sh:name "Organization" ;
+    sh:description "An identifiable collective legal, institutional, or organizational actor." .
+
+<https://semantica.dev/shapes/RoleShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Role> ;
+    sh:name "Role" ;
+    sh:description "A specifically named organizational or operational position." .
+
+<https://semantica.dev/shapes/GeographicLocationShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#GeographicLocation> ;
+    sh:name "GeographicLocation" ;
+    sh:description "A named geographic place, region, or address." .
+
+<https://semantica.dev/shapes/FacilityShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Facility> ;
+    sh:name "Facility" ;
+    sh:description "An identifiable physical site, building, industrial complex, or operational area." .
+
+<https://semantica.dev/shapes/ProjectShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Project> ;
+    sh:name "Project" ;
+    sh:description "A bounded initiative or programme with objectives, scope, and lifecycle." .
+
+<https://semantica.dev/shapes/DocumentShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Document> ;
+    sh:name "Document" ;
+    sh:description "An identifiable recorded information artifact, drawing, specification, or datasheet." .
+
+<https://semantica.dev/shapes/RequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Requirement> ;
+    sh:name "Requirement" ;
+    sh:description "An individually identifiable condition, obligation, constraint, or acceptance criterion." .
+
+<https://semantica.dev/shapes/LegalInstrumentShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#LegalInstrument> ;
+    sh:name "LegalInstrument" ;
+    sh:description "A formally identifiable legal rule, agreement, contract, or rights instrument." .
+
+<https://semantica.dev/shapes/ProcurementArtifactShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#ProcurementArtifact> ;
+    sh:name "ProcurementArtifact" ;
+    sh:description "A distinct purchasing, solicitation, or tender artifact." .
+
+<https://semantica.dev/shapes/StandardShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Standard> ;
+    sh:name "Standard" ;
+    sh:description "An identifiable normative standard or formally published code." .
+
+<https://semantica.dev/shapes/FinancialInstrumentShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#FinancialInstrument> ;
+    sh:name "FinancialInstrument" ;
+    sh:description "An identifiable security, debt obligation, or financial asset." .
+
+<https://semantica.dev/shapes/DigitalResourceShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#DigitalResource> ;
+    sh:name "DigitalResource" ;
+    sh:description "An identifiable dataset, database, software application, or digital repository." .
+
+<https://semantica.dev/shapes/EquipmentShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Equipment> ;
+    sh:name "Equipment" ;
+    sh:description "A separately identifiable operational physical asset, machine, vessel, or device." .
+
+<https://semantica.dev/shapes/ComponentShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Component> ;
+    sh:name "Component" ;
+    sh:description "An identifiable physical part, fitting, sensor, instrument, or constituent of an assembly." .
+
+<https://semantica.dev/shapes/SystemShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#System> ;
+    sh:name "System" ;
+    sh:description "An identifiable functional arrangement of connected assets/components acting together." .
+
+<https://semantica.dev/shapes/PipingLineShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#PipingLine> ;
+    sh:name "PipingLine" ;
+    sh:description "A physical pipe run or piping line conduit." .
+
+<https://semantica.dev/shapes/ProcessStreamShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#ProcessStream> ;
+    sh:name "ProcessStream" ;
+    sh:description "A flowing fluid, gas, or material stream within a process." .
+
+<https://semantica.dev/shapes/ConnectionPointShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#ConnectionPoint> ;
+    sh:name "ConnectionPoint" ;
+    sh:description "A physical interface, nozzle, flange, or tie-in point." .
+
+<https://semantica.dev/shapes/MaterialShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Material> ;
+    sh:name "Material" ;
+    sh:description "A physical substance, raw material, or material of construction." .
+
+<https://semantica.dev/shapes/ProductShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Product> ;
+    sh:name "Product" ;
+    sh:description "A manufactured or processed output product." .
+
+<https://semantica.dev/shapes/ControlLoopShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#ControlLoop> ;
+    sh:name "ControlLoop" ;
+    sh:description "An instrumentation or process control loop." .
+
+<https://semantica.dev/shapes/ProcessShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Process> ;
+    sh:name "Process" ;
+    sh:description "A continuous or recurring industrial or operational process." .
+
+<https://semantica.dev/shapes/ActivityShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Activity> ;
+    sh:name "Activity" ;
+    sh:description "A bounded task, work item, inspection, or engineering activity." .
+
+<https://semantica.dev/shapes/EventShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Event> ;
+    sh:name "Event" ;
+    sh:description "A discrete occurrence or milestone in time." .
+
+<https://semantica.dev/shapes/ConditionShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Condition> ;
+    sh:name "Condition" ;
+    sh:description "An operating, design, or environmental state or condition." .
+
+<https://semantica.dev/shapes/ScientificConceptShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#ScientificConcept> ;
+    sh:name "ScientificConcept" ;
+    sh:description "A scientific principle, phenomenon, or theoretical concept." .
+
+<https://semantica.dev/shapes/OtherShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Other> ;
+    sh:name "Other" ;
+    sh:description "An independently identifiable entity not covered by other primary classes." .
+
+<https://semantica.dev/shapes/TenderShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Tender> ;
+    sh:name "Tender" .
+
+<https://semantica.dev/shapes/ScopeOfWorkShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#ScopeOfWork> ;
+    sh:name "ScopeOfWork" .
+
+<https://semantica.dev/shapes/DatasheetShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Datasheet> ;
+    sh:name "Datasheet" .
+
+<https://semantica.dev/shapes/SpecificationShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Specification> ;
+    sh:name "Specification" .
+
+<https://semantica.dev/shapes/DocumentSectionShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#DocumentSection> ;
+    sh:name "DocumentSection" .
+
+<https://semantica.dev/shapes/BidDataSheetShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#BidDataSheet> ;
+    sh:name "BidDataSheet" .
+
+<https://semantica.dev/shapes/DrawingShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Drawing> ;
+    sh:name "Drawing" .
+
+<https://semantica.dev/shapes/EngineeringPackageShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#EngineeringPackage> ;
+    sh:name "EngineeringPackage" .
+
+<https://semantica.dev/shapes/SubsystemShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Subsystem> ;
+    sh:name "Subsystem" .
+
+<https://semantica.dev/shapes/BidSubmissionShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#BidSubmission> ;
+    sh:name "BidSubmission" .
+
+<https://semantica.dev/shapes/BidderShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Bidder> ;
+    sh:name "Bidder" .
+
+<https://semantica.dev/shapes/TenderLotShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#TenderLot> ;
+    sh:name "TenderLot" .
+
+<https://semantica.dev/shapes/TenderScheduleShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#TenderSchedule> ;
+    sh:name "TenderSchedule" .
+
+<https://semantica.dev/shapes/ClarificationShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Clarification> ;
+    sh:name "Clarification" .
+
+<https://semantica.dev/shapes/AddendumShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Addendum> ;
+    sh:name "Addendum" .
+
+<https://semantica.dev/shapes/AwardShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Award> ;
+    sh:name "Award" .
+
+<https://semantica.dev/shapes/BidEvaluationShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#BidEvaluation> ;
+    sh:name "BidEvaluation" .
+
+<https://semantica.dev/shapes/EvaluationCriterionShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#EvaluationCriterion> ;
+    sh:name "EvaluationCriterion" .
+
+<https://semantica.dev/shapes/EligibilityCriterionShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#EligibilityCriterion> ;
+    sh:name "EligibilityCriterion" .
+
+<https://semantica.dev/shapes/TechnicalRequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#TechnicalRequirement> ;
+    sh:name "TechnicalRequirement" .
+
+<https://semantica.dev/shapes/CommercialRequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#CommercialRequirement> ;
+    sh:name "CommercialRequirement" .
+
+<https://semantica.dev/shapes/QualificationRequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#QualificationRequirement> ;
+    sh:name "QualificationRequirement" .
+
+<https://semantica.dev/shapes/FinancialRequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#FinancialRequirement> ;
+    sh:name "FinancialRequirement" .
+
+<https://semantica.dev/shapes/LegalRequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#LegalRequirement> ;
+    sh:name "LegalRequirement" .
+
+<https://semantica.dev/shapes/DeliveryRequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#DeliveryRequirement> ;
+    sh:name "DeliveryRequirement" .
+
+<https://semantica.dev/shapes/WarrantyRequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#WarrantyRequirement> ;
+    sh:name "WarrantyRequirement" .
+
+<https://semantica.dev/shapes/BidSubmissionRequirementShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#BidSubmissionRequirement> ;
+    sh:name "BidSubmissionRequirement" .
+
+<https://semantica.dev/shapes/ContractShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#Contract> ;
+    sh:name "Contract" .
+
+<https://semantica.dev/shapes/PaymentTermShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#PaymentTerm> ;
+    sh:name "PaymentTerm" .
+
+<https://semantica.dev/shapes/PenaltyClauseShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#PenaltyClause> ;
+    sh:name "PenaltyClause" .
+
+<https://semantica.dev/shapes/LiquidatedDamagesClauseShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#LiquidatedDamagesClause> ;
+    sh:name "LiquidatedDamagesClause" .
+
+<https://semantica.dev/shapes/SourceReferenceShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#SourceReference> ;
+    sh:name "SourceReference" .
+
+<https://semantica.dev/shapes/ExtractedAssertionShape>
+    a sh:NodeShape ;
+    sh:targetClass <http://semantica.local/ontology/engineering#ExtractedAssertion> ;
+    sh:name "ExtractedAssertion" .

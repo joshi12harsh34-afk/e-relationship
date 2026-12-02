@@ -75,6 +75,7 @@ def process_file(
         chunks=raw.chunks,
         document_id=source_rel,
         ontology_dict=extractor.ontology.ontology_dict,
+        ontology=extractor.ontology,
     )
     _write_step(
         step_dir,
@@ -166,6 +167,12 @@ def main(argv: list[str] | None = None) -> int:
         help="Output directory for JSON (default: outputs/)",
     )
     parser.add_argument(
+        "--shacl-tier",
+        choices=("basic", "standard", "strict"),
+        default=None,
+        help="SHACL quality tier (default: settings.shacl_quality_tier / standard)",
+    )
+    parser.add_argument(
         "--export-shacl",
         type=Path,
         default=None,
@@ -237,10 +244,12 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, default=str))
         return 0
 
-    ontology = load_domain_ontology(args.ontology)
+    ontology = load_domain_ontology(args.ontology, quality_tier=args.shacl_tier)
     if args.export_shacl is not None:
-        dest = export_shacl_shapes(ontology, args.export_shacl)
-        print(f"[shacl] exported shapes -> {dest}")
+        dest = export_shacl_shapes(
+            ontology, args.export_shacl, quality_tier=args.shacl_tier
+        )
+        print(f"[shacl] exported shapes ({ontology.shacl_quality_tier}) -> {dest}")
         return 0
     if args.export_docs is not None:
         dest = export_ontology_docs(ontology, args.export_docs)
@@ -251,13 +260,20 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(report, indent=2, default=str))
         return 0
 
-    has_creds = bool(
-        settings.bedrock_api_key
-        or os.environ.get("AWS_BEARER_TOKEN_BEDROCK")
-        or os.environ.get("AWS_ACCESS_KEY_ID")
-    )
-    if not has_creds:
-        print("Missing Bedrock credentials. Set BEDROCK_API_KEY in .env")
+    provider = (settings.llm_provider or "bedrock").strip().casefold()
+    if provider == "bedrock":
+        has_creds = bool(
+            settings.bedrock_api_key
+            or os.environ.get("AWS_BEARER_TOKEN_BEDROCK")
+            or os.environ.get("AWS_ACCESS_KEY_ID")
+        )
+        if not has_creds:
+            print("Missing Bedrock credentials. Set BEDROCK_API_KEY in .env")
+            return 1
+    elif provider == "ollama":
+        print(f"[llm] provider=ollama model={settings.ollama_model}", flush=True)
+    else:
+        print(f"Unsupported LLM_PROVIDER={provider!r} (use bedrock or ollama)")
         return 1
 
     extractor = OntologyGuidedExtractor(ontology=ontology, settings=settings)
