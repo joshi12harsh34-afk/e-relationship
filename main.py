@@ -20,6 +20,7 @@ from pipeline.config import INPUT_DIR, ONTOLOGY_PATH, OUTPUT_DIR, ROOT, get_sett
 from pipeline.extractor import (
     OntologyGuidedExtractor,
     _dump_entity,
+    _dump_rejected,
     _dump_relation,
     _dump_triplet,
     _write_step,
@@ -96,7 +97,9 @@ def process_file(
                 "triplets": validated.triplet_validation,
             },
             "rejected_count": len(getattr(validated, "rejected", []) or []),
-            "rejected": list(getattr(validated, "rejected", []) or []),
+            "rejected": [
+                _dump_rejected(r) for r in (getattr(validated, "rejected", []) or [])
+            ],
             "warnings": list(validated.warnings),
         },
     )

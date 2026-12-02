@@ -975,7 +975,7 @@ def validate_against_schema(
     """Validate extractions for graph admission (pipeline entrypoint)."""
     if source_chunks is not None:
         chunk_map = dict(source_chunks)
-    else:
+            else:
         chunk_map = build_source_chunks(chunks or [], document_id=document_id)
 
     if chunk_map:

@@ -27,23 +27,77 @@ from .ontology_loader import LoadedOntology
 from .provider import register_bedrock_provider
 
 
+_EVIDENCE_META_KEYS = ("subject_evidence", "object_evidence", "evidence")
+_SLIM_META_KEYS = (
+    "provider",
+    "model",
+    "extraction_method",
+    "original_predicate",
+    "out_of_vocabulary",
+    "mapped_from_alias",
+)
+
+
+def _slim_metadata(meta: Any) -> dict[str, Any]:
+    """Keep extraction provenance only; drop duplicated evidence / context noise."""
+    if not isinstance(meta, dict):
+        return {}
+    return {k: meta[k] for k in _SLIM_META_KEYS if k in meta and meta[k] is not None}
+
+
+def _attach_evidence_once(out: dict[str, Any], meta: dict[str, Any], obj: Any = None) -> None:
+    """Promote evidence to top-level once (prefer object attrs, then meta)."""
+    for key in _EVIDENCE_META_KEYS:
+        val = None
+        if obj is not None:
+            val = getattr(obj, key, None)
+        if val is None and isinstance(meta, dict):
+            val = meta.get(key)
+        if val is not None:
+            out[key] = val
+
+
 def _dump_entity(entity: Any) -> dict[str, Any]:
     if isinstance(entity, dict):
-        return {
+        meta = dict(entity.get("metadata") or {})
+        out = {
             "text": str(entity.get("text") or entity.get("name") or ""),
             "label": str(entity.get("label") or entity.get("type") or ""),
             "confidence": float(entity.get("confidence", 1.0) or 1.0),
-            "metadata": entity.get("metadata") or {},
+            "metadata": _slim_metadata(meta),
         }
-    return {
+        if meta.get("evidence") is not None:
+            out["evidence"] = meta["evidence"]
+        elif entity.get("evidence") is not None:
+            out["evidence"] = entity["evidence"]
+        return out
+    meta = dict(getattr(entity, "metadata", None) or {})
+    out = {
         "text": str(getattr(entity, "text", "") or ""),
         "label": str(getattr(entity, "label", "") or ""),
         "confidence": float(getattr(entity, "confidence", 1.0) or 1.0),
-        "metadata": getattr(entity, "metadata", None) or {},
+        "metadata": _slim_metadata(meta),
     }
+    if meta.get("evidence") is not None:
+        out["evidence"] = meta["evidence"]
+    return out
 
 
 def _dump_relation(rel: Any) -> dict[str, Any]:
+    if isinstance(rel, dict):
+        meta = dict(rel.get("metadata") or {})
+        out = {
+            "subject": str(rel.get("subject") or ""),
+            "predicate": str(rel.get("predicate") or ""),
+            "object": str(rel.get("object") or ""),
+            "confidence": float(rel.get("confidence", 1.0) or 1.0),
+            "metadata": _slim_metadata(meta),
+        }
+        for key in _EVIDENCE_META_KEYS:
+            val = rel.get(key, meta.get(key))
+            if val is not None:
+                out[key] = val
+        return out
     subj = getattr(rel, "subject", None)
     obj = getattr(rel, "object", None)
     meta = dict(getattr(rel, "metadata", None) or {})
@@ -52,33 +106,74 @@ def _dump_relation(rel: Any) -> dict[str, Any]:
         "predicate": str(getattr(rel, "predicate", "") or ""),
         "object": str(getattr(obj, "text", obj) or ""),
         "confidence": float(getattr(rel, "confidence", 1.0) or 1.0),
-        "metadata": meta,
+        "metadata": _slim_metadata(meta),
     }
-    if meta.get("subject_evidence") is not None:
-        out["subject_evidence"] = meta["subject_evidence"]
-    if meta.get("object_evidence") is not None:
-        out["object_evidence"] = meta["object_evidence"]
-    if meta.get("evidence") is not None:
-        out["evidence"] = meta["evidence"]
+    _attach_evidence_once(out, meta, rel)
     return out
 
 
 def _dump_triplet(triplet: Any) -> dict[str, Any]:
+    if isinstance(triplet, dict):
+        meta = dict(triplet.get("metadata") or {})
+        out = {
+            "subject": str(triplet.get("subject") or ""),
+            "predicate": str(triplet.get("predicate") or ""),
+            "object": str(triplet.get("object") or ""),
+            "confidence": float(triplet.get("confidence", 1.0) or 1.0),
+            "metadata": _slim_metadata(meta),
+        }
+        for key in _EVIDENCE_META_KEYS:
+            val = triplet.get(key, meta.get(key))
+            if val is not None:
+                out[key] = val
+        return out
     meta = dict(getattr(triplet, "metadata", None) or {})
     out = {
         "subject": str(getattr(triplet, "subject", "") or ""),
         "predicate": str(getattr(triplet, "predicate", "") or ""),
         "object": str(getattr(triplet, "object", "") or ""),
         "confidence": float(getattr(triplet, "confidence", 1.0) or 1.0),
-        "metadata": meta,
+        "metadata": _slim_metadata(meta),
     }
-    if meta.get("subject_evidence") is not None:
-        out["subject_evidence"] = meta["subject_evidence"]
-    if meta.get("object_evidence") is not None:
-        out["object_evidence"] = meta["object_evidence"]
-    if meta.get("evidence") is not None:
-        out["evidence"] = meta["evidence"]
+    _attach_evidence_once(out, meta, triplet)
     return out
+
+
+def _dump_rejected(entry: Any) -> dict[str, Any]:
+    """Compact rejected row for 06_validated (no Python repr / context dumps)."""
+    if not isinstance(entry, dict):
+        return {"kind": "unknown", "item": str(entry), "reason": ""}
+    kind = str(entry.get("kind") or "")
+    item = entry.get("item")
+    reason = str(entry.get("reason") or "")
+    if kind == "entity":
+        dumped = _dump_entity(item)
+        slim = {
+            "text": dumped.get("text", ""),
+            "label": dumped.get("label", ""),
+            "confidence": dumped.get("confidence", 1.0),
+        }
+    elif kind == "relation":
+        dumped = _dump_relation(item)
+        slim = {
+            "subject": dumped.get("subject", ""),
+            "predicate": dumped.get("predicate", ""),
+            "object": dumped.get("object", ""),
+            "confidence": dumped.get("confidence", 1.0),
+        }
+    elif kind == "triplet":
+        dumped = _dump_triplet(item)
+        slim = {
+            "subject": dumped.get("subject", ""),
+            "predicate": dumped.get("predicate", ""),
+            "object": dumped.get("object", ""),
+            "confidence": dumped.get("confidence", 1.0),
+        }
+    elif isinstance(item, dict):
+        slim = item
+    else:
+        slim = {"raw": str(item)[:500]}
+    return {"kind": kind, "item": slim, "reason": reason}
 
 
 def _write_step(step_dir: Path | None, filename: str, payload: dict[str, Any]) -> None:
