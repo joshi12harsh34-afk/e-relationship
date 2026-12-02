@@ -199,6 +199,8 @@ def attach_endpoint_evidence_to_extractions(
         obj = getattr(rel, "object", None)
         subj_text = str(getattr(subj, "text", subj) or "").strip()
         obj_text = str(getattr(obj, "text", obj) or "").strip()
+        # Preserve claim-level evidence already attached (e.g. verified LLM quote).
+        # Only fill endpoint locators here — do not overwrite metadata.evidence.
         subj_ev = extract_evidence(subj) or index.get(subj_text.casefold())
         obj_ev = extract_evidence(obj) or index.get(obj_text.casefold())
         if subj_ev:

@@ -13,6 +13,7 @@ from pipeline.chunker import chunk_document
 from pipeline.config import ONTOLOGY_PATH
 from pipeline.evidence import attach_endpoint_evidence_to_extractions, ensure_entity_evidence
 from pipeline.graph_builder import build_knowledge_graph
+from pipeline.relation_extract import _build_user_prompt, _locate_quote_in_text
 from pipeline.ontology_lifecycle import (
     bootstrap_draft_ontology,
     compare_ontology_versions,
@@ -278,6 +279,56 @@ class OntologyPipelineTests(unittest.TestCase):
         self.assertEqual(trip_edge["subject_evidence"]["source_text"], "22-P-3801")
         self.assertEqual(trip_edge["object_evidence"]["object_literal"], "10 bar")
         self.assertEqual(trip_edge["object_evidence"]["source_file"], "inputs/sample.md")
+
+    def test_relation_evidence_prompt_and_quote_grounding(self) -> None:
+        ents = [Entity(text="P-101", label="Equipment", start_char=4, end_char=9, confidence=0.9)]
+        prompt = _build_user_prompt(
+            "The pump P-101 is installed in Package 22-PK-3801.",
+            ents,
+            ["installedIn", "hasEquipment"],
+        )
+        self.assertIn("evidence_quote", prompt)
+        self.assertIn("exact verbatim substring", prompt)
+        self.assertIn("P-101 (Equipment)", prompt)
+        self.assertIn("installedIn", prompt)
+
+        chunk = "The pump P-101 is installed in Package 22-PK-3801."
+        self.assertEqual(
+            _locate_quote_in_text(chunk, "P-101 is installed in Package 22-PK-3801"),
+            "P-101 is installed in Package 22-PK-3801",
+        )
+        self.assertEqual(
+            _locate_quote_in_text(chunk, "p-101 is installed in package 22-pk-3801"),
+            "P-101 is installed in Package 22-PK-3801",
+        )
+        self.assertIsNone(_locate_quote_in_text(chunk, "P-101 belongs to another plant"))
+
+    def test_attach_endpoint_evidence_preserves_claim_evidence(self) -> None:
+        sys_ent = Entity(text="22-PK-3801", label="System", start_char=0, end_char=10, confidence=0.9)
+        eq_ent = Entity(text="22-P-3801", label="Equipment", start_char=15, end_char=24, confidence=0.9)
+        claim = "Package 22-PK-3801 includes equipment 22-P-3801."
+        rel = Relation(
+            subject=sys_ent,
+            predicate="hasEquipment",
+            object=eq_ent,
+            confidence=0.9,
+            metadata={
+                "evidence": {
+                    "source_text": claim,
+                    "quote": claim,
+                    "method": "llm_verified",
+                    "source_file": "inputs/doc.md",
+                }
+            },
+        )
+        attach_endpoint_evidence_to_extractions(
+            entities=[sys_ent, eq_ent],
+            relations=[rel],
+            triplets=[],
+            source_file="inputs/doc.md",
+        )
+        self.assertEqual(rel.metadata["evidence"]["source_text"], claim)
+        self.assertEqual(rel.metadata["evidence"]["method"], "llm_verified")
 
     def test_attach_endpoint_evidence_on_extractions(self) -> None:
         sys_ent = Entity(

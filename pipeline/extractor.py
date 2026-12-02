@@ -10,7 +10,6 @@ from typing import Any
 from semantica.semantic_extract import (
     CoreferenceResolver,
     NamedEntityRecognizer,
-    RelationExtractor,
     TripletExtractor,
 )
 
@@ -25,6 +24,7 @@ from .entity_resolution import (
 from .evidence import attach_endpoint_evidence_to_extractions
 from .ontology_loader import LoadedOntology
 from .provider import register_bedrock_provider
+from .relation_extract import extract_relations_with_evidence
 
 
 def _dump_entity(entity: Any) -> dict[str, Any]:
@@ -43,41 +43,43 @@ def _dump_entity(entity: Any) -> dict[str, Any]:
     }
 
 
+def _source_text_from_meta(meta: dict[str, Any]) -> str:
+    """Pull claim source text from evidence metadata when present."""
+    evidence = meta.get("evidence")
+    if isinstance(evidence, dict):
+        return str(evidence.get("source_text") or evidence.get("quote") or "")
+    return ""
+
+
 def _dump_relation(rel: Any) -> dict[str, Any]:
     subj = getattr(rel, "subject", None)
     obj = getattr(rel, "object", None)
     meta = dict(getattr(rel, "metadata", None) or {})
-    out = {
+    out: dict[str, Any] = {
         "subject": str(getattr(subj, "text", subj) or ""),
         "predicate": str(getattr(rel, "predicate", "") or ""),
         "object": str(getattr(obj, "text", obj) or ""),
-        "confidence": float(getattr(rel, "confidence", 1.0) or 1.0),
-        "metadata": meta,
+        "source_text": _source_text_from_meta(meta),
     }
-    if meta.get("subject_evidence") is not None:
-        out["subject_evidence"] = meta["subject_evidence"]
-    if meta.get("object_evidence") is not None:
-        out["object_evidence"] = meta["object_evidence"]
-    if meta.get("evidence") is not None:
-        out["evidence"] = meta["evidence"]
+    if meta.get("evidence_missing"):
+        out["evidence_missing"] = True
+    if meta.get("evidence_rejected") is not None:
+        out["evidence_rejected"] = meta["evidence_rejected"]
     return out
 
 
 def _dump_triplet(triplet: Any) -> dict[str, Any]:
     meta = dict(getattr(triplet, "metadata", None) or {})
-    out = {
+    out: dict[str, Any] = {
         "subject": str(getattr(triplet, "subject", "") or ""),
         "predicate": str(getattr(triplet, "predicate", "") or ""),
         "object": str(getattr(triplet, "object", "") or ""),
-        "confidence": float(getattr(triplet, "confidence", 1.0) or 1.0),
-        "metadata": meta,
+        "source_text": _source_text_from_meta(meta),
     }
-    if meta.get("subject_evidence") is not None:
-        out["subject_evidence"] = meta["subject_evidence"]
-    if meta.get("object_evidence") is not None:
-        out["object_evidence"] = meta["object_evidence"]
-    if meta.get("evidence") is not None:
-        out["evidence"] = meta["evidence"]
+    if meta.get("evidence_missing"):
+        out["evidence_missing"] = True
+    if meta.get("evidence_rejected") is not None:
+        out["evidence_rejected"] = meta["evidence_rejected"]
     return out
 
 
@@ -169,11 +171,6 @@ class OntologyGuidedExtractor:
                 self.model,
                 temperature=self.settings.bedrock_temperature,
             ),
-        )
-        self.relation_extractor = RelationExtractor(
-            method="llm",
-            relation_types=self.ontology.relation_types,
-            confidence_threshold=self.settings.min_extraction_confidence,
         )
         self.triplet_extractor = TripletExtractor(method="llm", include_provenance=True)
 
@@ -659,8 +656,13 @@ class OntologyGuidedExtractor:
             chunk_rels: list[Any] = []
             try:
                 chunk_rels = (
-                    self.relation_extractor.extract_relations(
-                        chunk, entities=chunk_entities, **relation_opts
+                    extract_relations_with_evidence(
+                        chunk,
+                        entities=chunk_entities,
+                        relation_types=self.ontology.relation_types,
+                        source_file=source_file,
+                        min_confidence=self.settings.min_extraction_confidence,
+                        **relation_opts,
                     )
                     or []
                 )

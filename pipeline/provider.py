@@ -107,9 +107,9 @@ class BedrockProvider(BaseProvider):
 
         for attempt in range(retries):
             try:
-                attempt_tokens = min(8192, requested + attempt * 1024)
+                # No artificial 8192 ceiling — use the requested budget as-is.
                 parsed = self.generate_structured(
-                    prompt, max_retries=1, max_tokens=attempt_tokens, **call_kwargs
+                    prompt, max_retries=1, max_tokens=requested, **call_kwargs
                 )
                 return schema.model_validate(parsed)
             except (ProcessingError, ValidationError, Exception) as exc:
